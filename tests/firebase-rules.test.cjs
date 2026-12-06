@@ -1,0 +1,35 @@
+// Run inside Firebase emulators: see README. This is intentionally not in the
+// no-dependency unit-test command.
+const fs=require('node:fs');const assert=require('node:assert/strict');
+const {initializeTestEnvironment,assertFails,assertSucceeds}=require('@firebase/rules-unit-testing');
+const {doc,setDoc,getDoc,collection,getDocs}=require('firebase/firestore');
+const {ref,uploadBytes,getBytes}=require('firebase/storage');
+(async()=>{
+ const projectId='demo-exam-wifi';
+ const t=await initializeTestEnvironment({projectId,firestore:{rules:fs.readFileSync('firestore.rules','utf8')},storage:{rules:fs.readFileSync('storage.rules','utf8')}});
+ const room='11111111-1111-4111-8111-111111111111',slot='22222222-2222-4222-8222-222222222222',key=slot+'_'+room;
+ const email='staff@example.com',google=(email,verified=true)=>({email,email_verified:verified,firebase:{sign_in_provider:'google.com',identities:{}}});
+ try{
+  await t.withSecurityRulesDisabled(async ctx=>{await setDoc(doc(ctx.firestore(),'access',email),{enabled:true});});
+  const staff=t.authenticatedContext('staff',google(email)),guest=t.authenticatedContext('visitor',google('visitor@example.com')),anonymous=t.unauthenticatedContext(),unverified=t.authenticatedContext('un',google(email,false));
+  await assertSucceeds(getDoc(doc(staff.firestore(),'access',email)));
+  await assertFails(getDocs(collection(guest.firestore(),'rooms')));
+  await assertFails(getDocs(collection(anonymous.firestore(),'checks')));
+  await assertFails(getDocs(collection(unverified.firestore(),'sessions')));
+  await assertFails(setDoc(doc(guest.firestore(),'access','visitor@example.com'),{enabled:true}));
+  await assertSucceeds(setDoc(doc(staff.firestore(),'rooms',room),{name:'시험실',ssids:['EXAM'],ssidsByBand:{24:[],5:[],6:[]},archived:false}));
+  await assertSucceeds(setDoc(doc(staff.firestore(),'sessions',slot),{kind:'test',date:'2026-12-07',start:'09:00',end:'09:50',title:'1교시',archived:false}));
+  const path='checks/'+key+'/24/33333333-3333-4333-8333-333333333333.jpg', empty={path:'',visibility:'unknown',ssid:'',channel:null,dbm:null};
+  const r=doc(staff.firestore(),'checks',key), data={roomId:room,sessionId:slot,bands:{24:{...empty,path,visibility:'visible',ssid:'EXAM',channel:1,dbm:-60},5:empty,6:empty},notes:'',ai:null,rev:1,updatedAt:'2026-12-07T00:00:00.000Z',updatedBy:'staff'};
+  await assertSucceeds(setDoc(r,data));
+  await assertFails(setDoc(r,{...data,rev:3}));
+  await assertFails(setDoc(r,{...data,rev:2,bands:{...data.bands,24:{...data.bands[24],path:'unrelated/file'}}}));
+  const bytes=new Uint8Array([255,216,255,217]);
+  await assertSucceeds(uploadBytes(ref(staff.storage(),path),bytes,{contentType:'image/jpeg'}));
+  await assertFails(uploadBytes(ref(staff.storage(),path.replace('33333333','44444444')),bytes,{contentType:'text/plain'}));
+  await assertFails(getBytes(ref(guest.storage(),path),1000));
+  await assertFails(getBytes(ref(anonymous.storage(),path),1000));
+  await assertSucceeds(getBytes(ref(staff.storage(),path),1000));
+  console.log('PASS: Google allowlist, rooms, sessions, records, revision, private Storage, anonymous denial.');
+ } finally{await t.cleanup();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1,0 +1,21 @@
+rules_version = '2';
+service firebase.storage {
+ match /b/{bucket}/o {
+  function google() {
+    return request.auth != null && request.auth.token.email is string
+      && request.auth.token.email_verified == true
+      && request.auth.token.firebase.sign_in_provider == 'google.com';
+  }
+  function staff() {
+    return google() && firestore.exists(/databases/(default)/documents/access/$(request.auth.token.email))
+      && firestore.get(/databases/(default)/documents/access/$(request.auth.token.email)).data.enabled == true;
+  }
+  match /checks/{checkId}/{band}/{imageId} {
+    allow get: if staff();
+    allow create: if staff() && checkId.matches('[a-f0-9-]{36}_[a-f0-9-]{36}')
+      && band in ['24','5','6'] && imageId.matches('[a-f0-9-]{36}[.]jpg')
+      && request.resource.size < 4 * 1024 * 1024 && request.resource.contentType == 'image/jpeg';
+    allow delete: if staff();
+  }
+ }
+}

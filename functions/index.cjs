@@ -1,0 +1,52 @@
+const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {initializeApp}=require('firebase-admin/app');
+const {getFirestore}=require('firebase-admin/firestore');
+const {getStorage}=require('firebase-admin/storage');
+const {makeAnalysis,validId,parseAI}=require('./providers.cjs');
+initializeApp();
+const db=getFirestore();
+
+const fail=(code,txt)=>{throw new HttpsError(code,txt);};
+const bandNames={'24':'2.4 GHz','5':'5 GHz','6':'6 GHz'};
+async function guard(req){
+  const t=req.auth?.token;
+  if(!t?.email_verified||t.firebase?.sign_in_provider!=='google.com'||typeof t.email!=='string')fail('unauthenticated','허용된 Google 계정으로 로그인해 주세요.');
+  if((await db.collection('access').doc(t.email).get()).data()?.enabled!==true)fail('permission-denied','등록된 담당자만 분석할 수 있어요.');
+}
+async function limit(uid){
+ const minute=Math.floor(Date.now()/60000), day=Math.floor(minute/1440);
+ await db.runTransaction(async tx=>{const ref=db.collection('_privateRate').doc(uid),x=(await tx.get(ref)).data()||{},m=x.minute===minute?x.m+1:1,d=x.day===day?x.d+1:1;
+ if(m>3||d>50)fail('resource-exhausted','분석 요청이 많아요. 잠시 기다렸다가 다시 시도해 주세요.');
+ tx.set(ref,{minute,day,m,d});});
+}
+function summarize(row){
+ return Object.fromEntries(Object.entries(bandNames).map(([k,label])=>{const b=row.bands?.[k];return [label,b?{ssid:b.ssid||null,channel:b.channel??null,dbm:b.dbm??null,visibility:b.visibility,hasImage:!!b.path}:null];}));
+}
+exports.analyzeWifi=onCall({region:'asia-northeast3',timeoutSeconds:120,maxInstances:4,memory:'512MiB'},async req=>{
+ await guard(req);
+ const {checkId,provider,apiKey,model}=req.data??{};
+ if(!validId(checkId)||!['openai','anthropic'].includes(provider)||typeof apiKey!=='string'||apiKey.length<12||apiKey.length>300||/\s/.test(apiKey)||typeof model!=='string'||!/^[a-zA-Z0-9._:-]{2,60}$/.test(model))fail('invalid-argument','기록, 제공사, 모델과 API 키를 확인해 주세요.');
+ const found=(await db.collection('checks').doc(checkId).get()).data();
+ if(!found||checkId!==found.sessionId+'_'+found.roomId)fail('not-found','먼저 점검 기록을 저장해 주세요.');
+ const [roomSnap,slotSnap]=await Promise.all([db.collection('rooms').doc(found.roomId).get(),db.collection('sessions').doc(found.sessionId).get()]);
+ const room=roomSnap.data(),slot=slotSnap.data();if(!room||!slot)fail('not-found','시험실 또는 교시가 없어요.');
+ const paths=Object.entries(bandNames).flatMap(([k,label])=>found.bands?.[k]?.path?[[k,label,found.bands[k].path]]:[]);
+ if(!paths.length)fail('failed-precondition','스크린샷을 한 장 이상 저장해 주세요.');
+ await limit(req.auth.uid);
+ const images=[];
+ for(const [k,label,path] of paths){
+   if(!new RegExp('^checks/'+checkId+'/'+k+'/[a-f0-9-]{36}\\.jpg$').test(path))fail('failed-precondition','기록의 이미지 경로가 유효하지 않아요.');
+   const f=getStorage().bucket().file(path);
+   let bytes;try{const [meta]=await f.getMetadata();if(Number(meta.size)>=4*1024*1024||meta.contentType!=='image/jpeg')fail('failed-precondition','스크린샷 형식 또는 크기가 유효하지 않아요.');[bytes]=await f.download({validation:'crc32c'});}
+   catch(err){if(err instanceof HttpsError)throw err;fail('failed-precondition','저장된 스크린샷을 불러오지 못했어요.');}
+   if(bytes.length<3||bytes.length>=4*1024*1024||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255)fail('failed-precondition','유효한 JPEG 스크린샷이 아니에요.');
+   images.push({label,data:bytes.toString('base64')});
+ }
+ const key=s=>[s.date,s.start,s.title].join('|');
+ const [allSlots,allRows]=await Promise.all([db.collection('sessions').limit(2000).get(),db.collection('checks').where('roomId','==',found.roomId).limit(600).get()]);
+ const index=new Map(allSlots.docs.map(x=>[x.id,x.data()]));
+ const older=allRows.docs.map(x=>x.data()).filter(x=>index.has(x.sessionId)&&key(index.get(x.sessionId))<key(slot)&&Object.values(x.bands??{}).some(b=>b.path||typeof b.dbm==='number')).sort((a,b)=>key(index.get(b.sessionId)).localeCompare(key(index.get(a.sessionId))))[0];
+ const metadata={expected:{common:room.ssids,perBand:room.ssidsByBand},current:summarize(found),prior:older?{date:index.get(older.sessionId).date,title:index.get(older.sessionId).title,measurements:summarize(older)}:null};
+ try{return parseAI(await makeAnalysis({provider,model,apiKey,images,metadata}));}
+ catch(err){if(err.code==='UPSTREAM_AUTH')fail('failed-precondition','API 키 또는 모델 접근 권한을 확인해 주세요.');if(err.code==='UPSTREAM_LIMIT')fail('resource-exhausted','AI 서비스의 한도 또는 결제 상태를 확인해 주세요.');fail('unavailable','AI 분석에 실패했어요. 제공사 설정과 모델 ID를 확인하거나 다시 시도해 주세요.');}
+});
