@@ -16,9 +16,10 @@ with sync_playwright() as p:
   export async function cloudStore(){
    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
    const room={id:'11111111-1111-4111-8111-111111111111',name:'테스트실',ssids:['LAB-EXAM'],ssidsByBand:{}};
+   const nextRoom={...room,id:'55555555-5555-4555-8555-555555555555',name:'후속실'};
    const slot={id:'22222222-2222-4222-8222-222222222222',date:day,title:'2교시',kind:'exam',start:'10:00',end:'10:50'};
    const path='old-photo', images=new Map([[path,new Blob(['fake'],{type:'image/jpeg'})]]);
-   let failOnce=true,uploadCount=0;
+   let failOnce=true,uploadCount=0,scans=0;
    const id=slot.id+'_'+room.id, empty={path:'',visibility:'unknown',ssid:'',channel:null,dbm:null};
    const old={level:'insufficient',model:'mock-sonnet',summary:'포맷 확인',text:'{"level":"insufficient","summary":"이전 화면 요약","text":"[2.4 GHz] 내용을 읽었어요.\\n[5 GHz] 중간까지'};
    let rows=[{id,roomId:room.id,sessionId:slot.id,bands:{24:{...empty,path},5:empty,6:empty},notes:'',ai:old,rev:1}];
@@ -29,13 +30,14 @@ with sync_playwright() as p:
    const read={ssid:'LAB-EX…',channel:6,dbm:-63,truncated:true};
    return {
     onUser:cb=>cb({uid:'fake',email:'test@example.test'},true),
-    list:async c=>({rooms:[room],sessions:[baseline,previous,slot],checks:[...rows,...comparisonRows]})[c],
+    list:async c=>({rooms:[room,nextRoom],sessions:[baseline,previous,slot],checks:[...rows,...comparisonRows]})[c],
     save:async (c,row,rev)=>{if(c==='checks'){if(rows[0].rev!==rev)throw Error('revision');
         if(failOnce){failOnce=false;throw Object.assign(Error('mock transport'),{code:'unavailable'});}
         if(uploadCount!==3)throw Error('Expected to reuse all three uploaded images');
         rows=[row];}},
     get:async path=>images.get(path),upload:async(path,img)=>{uploadCount++;images.set(path,img);},remove:async path=>images.delete(path),
     scanBatch:async args=>{
+     if(++scans!==1)throw Error('Do not rerun OCR when retrying a saved draft');
      if(args.images.length!==3||args.images.some(x=>!x.startsWith('/9j/')))throw Error('bad upload payload');
      return {scans:[{index:1,band:'6',state:'empty',readings:[]},{index:2,band:'24',state:'observed',readings:[read,{ssid:'Another AP',channel:11,dbm:-77,truncated:false}]},{index:3,band:'5',state:'empty',readings:[]}]};
     },
@@ -60,28 +62,28 @@ with sync_playwright() as p:
    stream=BytesIO();Image.new('RGB',(400,600),color).save(stream,format='PNG')
    images.append({'name':name,'mimeType':'image/png','buffer':stream.getvalue()})
   d.locator('[name="batch"]').set_input_files(images)
-  d.get_by_role('button',name='AI로 대역 판독').click()
-  for i,band in enumerate(('6','24','5')):
-   expect(d.locator(f'[data-batch-slot="{i}"]')).to_have_value(band)
-  d.get_by_role('button',name='확인한 사진 배치').click()
-  expect(d.locator('[name="ssid24"]')).to_have_value('LAB-EX…')
-  expect(d.locator('[name="ch24"]')).to_have_value('6')
-  expect(d.locator('[name="db24"]')).to_have_value('-63')
-  expect(d.locator('#band-24').get_by_text('일부만 판독')).to_be_visible()
-  expect(d.get_by_role('button',name='입력에 사용',exact=True)).to_have_count(0)
-  expect(d.locator('#band-24 .representative')).to_contain_text('LAB-EX…')
-  expect(d.locator('[name="ssid24"]')).not_to_be_visible()
-  d.locator('#band-24 .measure summary').click()
-  expect(d.locator('[name="ssid24"]')).to_be_visible()
-  d.locator('#band-24 .measure summary').click()
-  assert d.locator('.shot img').count()==3
-  d.get_by_role('button',name='기록 저장',exact=True).click()
+  expect(d.locator('#batch-status')).to_contain_text('사진 3장 보관됨')
+  d.get_by_role('button',name='보관하고 다음 실').click()
+  expect(d.get_by_role('heading',name='후속실 · 2교시')).to_be_visible()
+  d.locator('.close').click()
+  expect(page.locator('.draft-badge')).to_have_text('사진 3장 보관 · 판독 대기')
+  page.reload()
+  expect(page.locator('.draft-badge')).to_have_text('사진 3장 보관 · 판독 대기')
+  page.get_by_role('button',name='설정',exact=True).click()
+  page.locator('[name=key]').fill('fake-key-for-mock-data')
+  page.get_by_role('button',name='AI 설정 적용').click()
+  page.get_by_role('button',name='점검표').click()
+  page.locator(".group").filter(has=page.get_by_role("heading",name="2교시",exact=True)).get_by_role("button",name="테스트실",exact=False).click()
+  expect(d.locator('#batch-items img')).to_have_count(3)
+  d.get_by_role('button',name='AI 판독 · 배치 · 저장').click()
   expect(d.locator('#record-save-status')).to_contain_text('점검 기록 저장 실패')
   expect(d.locator('.shot img')).to_have_count(3)
+  expect(d.locator('#batch-status')).to_contain_text('임시 사진은 남아 있어요')
   expect(d.locator('.analysis-summary')).to_have_text('이전 화면 요약')
-  d.get_by_role('button',name='기록 저장',exact=True).click()
-  expect(d.locator('#record-save-status')).to_have_text('점검 기록을 저장했어요.')
+  d.get_by_role('button',name='AI 판독 · 배치 · 저장').click()
+  expect(d.locator('#record-save-status')).to_have_text('사진 배치와 기록 저장을 마쳤어요.')
   expect(d.locator('.shot img')).to_have_count(3)
+  expect(d.locator('#batch-items img')).to_have_count(0)
   expect(d.locator('#band-24 .ai-readings li')).to_have_count(2)
   expect(d.locator('[name="ssid24"]')).to_have_value('LAB-EX…')
   expect(d.locator('.analysis-summary')).to_have_text('이전 화면 요약')
@@ -109,4 +111,4 @@ with sync_playwright() as p:
   assert not errors,errors
   page.close()
  b.close()
- print('PASS: phone/tablet, untidy legacy report, out-of-order photos, partial SSID/values, persistence, clean AI report.')
+ print('PASS: phone/tablet, capture then next room, reload, one-click recognition/placement, retry without duplicate uploads or OCR, saved Wi-Fi comparisons.')

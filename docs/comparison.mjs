@@ -1,3 +1,4 @@
+import {MAX_READINGS} from './record-readings.mjs?v=20261206o';
 'use strict';
 const labels={'24':'2.4 GHz','5':'5 GHz','6':'6 GHz'};
 const active=s=>!s.archived&&!s.deletedAt;
@@ -21,7 +22,7 @@ function historical(b){
  if(typeof b?.readingsJson==='string'&&b.readingsJson.length<=6200){
   try{const x=JSON.parse(b.readingsJson);saved=Array.isArray(x)?x:[];}catch{saved=[];}
  }
- saved=saved.slice(0,8);
+ saved=saved.slice(0,MAX_READINGS);
  const by=new Map();
  for(const v of saved)if(full(v)&&!by.has(v.ssid))by.set(v.ssid,v);
  if(full(b)&&!saved.some(v=>v?.ssid===b.ssid&&!full(v))){

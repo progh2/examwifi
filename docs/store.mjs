@@ -1,4 +1,4 @@
-import {packCheck,unpackCheck} from './record-readings.mjs?v=20261206f';
+import {packCheck,unpackCheck} from './record-readings.mjs?v=20261206o';
 import {canonical} from './exam-plan.mjs?v=20261206e';
 const disk = () => new Promise((ok,no)=>{const r=indexedDB.open('exam-wifi-demo-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
 async function local(key, value, write=false) {

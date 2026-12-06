@@ -42,3 +42,10 @@ test('Batch classification uses photo indexes and cannot bind ambiguous or malfo
  assert.equal(incomingImages(['a','b']),null);
  assert.equal(incomingImages([b,b,b,b]),null);
 });
+
+test('full visible lists are kept beyond eight entries for both scan and analysis',()=>{
+ const readings=Array.from({length:40},(_,i)=>({ssid:'Visible network '+i,channel:6,dbm:-70,truncated:false}));
+ const scans=[scan(1,'24','observed',readings)];
+ assert.equal(normalizeScans(scans,1)[0].readings.length,40);
+ assert.deepEqual(reportFrom({...report,scans},['24']).readings['24'],readings);
+});

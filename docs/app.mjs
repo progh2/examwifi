@@ -5,15 +5,18 @@ import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-pl
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
 import {createPhotoCache} from './photo-cache.mjs?v=20261206i';
 import {NO_EXAM,isNoExam,examSubject,classroomTone} from './exam-status.mjs?v=20261206l';
-import {cloudStore,demoStore} from './store.mjs?v=20261206f';
+import {cloudStore,demoStore} from './store.mjs?v=20261206o';
 import {orderedRooms,parseRoute,roomKey,routeRank} from './room-order.mjs?v=20261206m';
-import {comparisonReferences,withComparisons} from './comparison.mjs?v=20261206n';
+import {comparisonReferences,withComparisons} from './comparison.mjs?v=20261206o';
+import {loadDrafts,putDraft,removeDraft} from './photo-drafts.mjs?v=20261206o';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const viewer=document.querySelector('#photo-viewer'),viewerImg=document.querySelector('#photo-image'),viewerTitle=document.querySelector('#photo-title'),viewerZoom=document.querySelector('#photo-zoom'),viewerError=document.querySelector('#photo-error');
 const photoCache=createPhotoCache(),previewUrls=new Map();
 const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false,trashOpen:false,roomOrder:'class',route:[]};
 let store,user,allowed=false,busy=false,error='',toastTimer,editing,importPreview,activeUid='',keySlots={},urls=[];
 const demo=new URLSearchParams(location.search).get('demo')==='1';
+let drafts=new Map();
+const draftOwner=()=>demo?'demo':user?.uid??'';
 const say=(msg)=>{toast.textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.textContent='',3600);};
 const message=(err)=>err?.message||String(err);
 const idx=(rows,k)=>rows.find(x=>x.id===k);
@@ -104,7 +107,7 @@ function overview(slots,rooms){
  const start='<button class="tile'+(tone?' class-group-'+tone:'')+(noExam?' is-no-exam':'')+'" data-action="cell" data-key="'+e(s.id)+'" data-room="'+e(r.id)+'"><span class="cell-head"><strong>'+(stop?'<span class="route-stop" aria-label="순회 '+stop+'번">'+stop+'</span> ':'')+e(r.name)+'</strong>';
  if(noExam)return start+'<span class="badge no-exam-badge">시험 없음</span></span><small>점검 대상 아님</small></button>';
  const {row,notices,st}=found(s,r);
- return start+'<span class="badge '+st+'">'+statusLabels[st]+'</span></span>'+examLabel(exam)+'<span class="bandlist">'+map(bands,([k,l])=>'<span class="pill '+(row?.bands?.[k]?.path?'have':'')+'">'+l+(row?.bands?.[k]?.path?' ✓':row?.bands?.[k]?.visibility==='absent'?' !':row?.bands?.[k]?.visibility==='not_applicable'?' —':'')+'</span>')+'</span><small>'+e(notices[0]||(row?.ai?.stale?'이전 AI 분석 · 재분석 필요':row?.ai?.summary)||r.ssids?.join(', ')||'')+'</small></button>';
+ return start+'<span class="badge '+st+'">'+statusLabels[st]+'</span></span>'+(drafts.has(cellId(s.id,r.id))?'<span class="badge draft-badge">사진 '+drafts.get(cellId(s.id,r.id)).photos.length+'장 보관 · 판독 대기</span>':'')+examLabel(exam)+'<span class="bandlist">'+map(bands,([k,l])=>'<span class="pill '+(row?.bands?.[k]?.path?'have':'')+'">'+l+(row?.bands?.[k]?.path?' ✓':row?.bands?.[k]?.visibility==='absent'?' !':row?.bands?.[k]?.visibility==='not_applicable'?' —':'')+'</span>')+'</span><small>'+e(notices[0]||(row?.ai?.stale?'이전 AI 분석 · 재분석 필요':row?.ai?.summary)||r.ssids?.join(', ')||'')+'</small></button>';
  })+(!visible.length?'<p class="muted">표시할 기록이 없어요.</p>':'')+'</div></section>';
  });
 }
@@ -334,11 +337,13 @@ function analysisCard(ai){
 }
 function batchPanel(){
  return '<section class="batch-panel"><div class="section-title"><h3>스크린샷 한 번에 등록</h3><small>최대 3장</small></div>'+
- '<p>순서 상관없이 WiFi Analyzer 화면을 고르세요. AI가 선택된 탭을 읽어 대역을 제안합니다. 확인이 안 되는 사진은 직접 고를 수 있어요.</p>'+
+ '<p>사진을 고르면 이 브라우저에 바로 임시 보관돼요. 지금은 다음 실로 이동하고, 나중에 판독할 수 있어요. 다른 기기와 공유되지 않으니 공식 저장 전까지 원본은 남겨 두세요.</p>'+
  '<label class="upload-control"><span>사진 여러 장 선택</span><input name="batch" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="사진 여러 장 선택"></label>'+
  '<div id="batch-status" role="status"></div><div id="batch-items"></div><div class="row" id="batch-actions" hidden>'+
- (demo||!aiEnabled?'':'<button type="button" data-action="scan-batch">AI로 대역 판독</button>')+
- '<button class="primary" type="button" data-action="apply-batch">확인한 사진 배치</button></div></section>';
+ '<button type="button" data-action="draft-next">보관하고 다음 실</button>'+
+ (demo||!aiEnabled?'':'<button class="primary" type="button" data-action="scan-batch">AI 판독 · 배치 · 저장</button>')+
+ '<button type="button" data-action="apply-batch">대역 지정 후 저장</button><button type="button" data-action="drop-batch">보관 삭제</button></div>'+
+ (demo||!aiEnabled?'':'<small>AI 판독 버튼을 누르면 선택한 사진을 '+(state.provider==='openai'?'OpenAI':'Anthropic')+'에 보내고, 대역이 모두 확인되면 공식 기록에 저장해요.</small>')+'</section>';
 }
 function expectedFor(room,k){return room.ssidsByBand?.[k]?.length?room.ssidsByBand[k]:(room.ssids??[]);}
 function assignPreview(k,blob){
@@ -348,43 +353,113 @@ function assignPreview(k,blob){
  const tag=box.querySelector('.section-title .badge');tag.textContent='저장 대기';tag.classList.remove('ok');
  const rm=box.querySelector('[name="remove'+k+'"]');if(rm)rm.checked=false;
 }
+function mountDraft(tag,draft){
+ tag.draft=draft;
+ tag.batch=(draft?.photos??[]).map(x=>{const url=URL.createObjectURL(x.blob);urls.push(url);return {...x,url};});
+}
 function updateBatchUI(note=''){
- const batch=editing?.batch??[], root=body.querySelector('#batch-items');
+ const tag=editing,batch=tag?.batch??[],root=body.querySelector('#batch-items');
  if(!root)return;
- root.innerHTML=map(batch,(entry,i)=>'<div class="batch-item"><img src="'+entry.url+'" alt="선택 사진 '+(i+1)+'"><div><b>'+e(entry.file.name)+'</b>'+
+ root.innerHTML=map(batch,(entry,i)=>'<div class="batch-item"><img src="'+e(entry.url)+'" alt="선택 사진 '+(i+1)+'"><div><b>'+e(entry.name)+'</b>'+
   '<label>사진 '+(i+1)+' 대역<select data-batch-slot="'+i+'">'+option('','대역 선택',entry.band)+map(bands,([k,l])=>option(k,l,entry.band))+'</select></label></div></div>');
  body.querySelector('#batch-actions').hidden=!batch.length;
- body.querySelector('#batch-status').textContent=note;
+ const next=body.querySelector('[data-action="draft-next"]');if(next)next.hidden=!tag?.nextRoom;
+ body.querySelector('#batch-status').textContent=note||(batch.length?'이 브라우저에 사진 '+batch.length+'장 보관됨 · 아직 공식 기록에는 저장되지 않았어요.':'');
 }
-function pickBatch(input){
- const files=Array.from(input.files??[]); input.value='';
- if(!files.length)return;
+async function pickBatch(input){
+ const files=Array.from(input.files??[]);input.value='';
+ if(!files.length||!editing||busy)return;
  if(files.length>3){say('한 번에 최대 3장까지 선택할 수 있어요.');return;}
- const prior=editing.batch??[];
- for(const entry of prior)URL.revokeObjectURL(entry.url);
- editing.batch=files.map(file=>{const url=URL.createObjectURL(file);urls.push(url);return {file,url,band:''};});
- editing.dirty=true;updateBatchUI(demo||!aiEnabled?'각 사진의 대역을 선택해 주세요.':'AI 판독을 쓰거나 대역을 직접 선택하세요.');
+ const tag=editing,owner=draftOwner(),cell=cellId(tag.s.id,tag.r.id);
+ if(tag.batchReady){say('먼저 저장을 재시도하거나 이 기록을 닫았다 다시 열어 주세요.');return;}
+ if(tag.draft&&!confirm('이 교실에 임시 보관한 사진을 지금 고른 사진으로 바꿀까요? 이미 저장된 점검 기록은 유지됩니다.'))return;
+ await work(async()=>{
+  updateBatchUI('사진을 이 브라우저에 보관하고 있어요…');
+  input.disabled=true;
+  try{
+   const photos=[];for(const file of files)photos.push({name:file.name,blob:await processImage(file,2*1024*1024),band:''});
+   const draft={token:id(),photos};
+   await putDraft(owner,cell,draft);
+   if(editing!==tag||owner!==draftOwner()||!allowed)return;
+   for(const entry of tag.batch)URL.revokeObjectURL(entry.url);
+   drafts.set(cell,draft);mountDraft(tag,draft);tag.batchReady=false;render();updateBatchUI();
+   say('사진 '+photos.length+'장을 이 브라우저에 보관했어요.');
+  }catch(err){updateBatchUI('사진을 보관하지 못했어요. 원본을 다시 선택해 주세요.');throw err;}
+  finally{input.disabled=false;}
+ });
 }
 function asBase64(blob){
  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('사진을 읽지 못했어요.'));reader.readAsDataURL(blob);});
 }
-async function scanBatch(){
- const tag=editing,batch=tag?.batch;if(!batch?.length||!aiEnabled||demo)return;
- if(!state.key){say('AI 설정에서 API 키를 입력하거나 대역을 직접 선택해 주세요.');return;}
- const provider=state.provider;
- if(!confirm('선택한 WiFi Analyzer 스크린샷 '+batch.length+'장을 '+(provider==='openai'?'OpenAI':'Anthropic')+'에 보내 대역과 측정값을 판독할까요?'))return;
+async function rememberDraftChoices(tag){
+ const draft={token:tag.draft.token,photos:tag.batch.map(({url,...photo})=>photo)};
+ const cell=cellId(tag.s.id,tag.r.id),owner=draftOwner();
+ await putDraft(owner,cell,draft);
+ if(editing===tag&&owner===draftOwner()){tag.draft=draft;drafts.set(cell,draft);}
+}
+async function clearBatch(tag){
+ if(!tag?.draft)return;
+ const cell=cellId(tag.s.id,tag.r.id),token=tag.draft.token;
+ await removeDraft(draftOwner(),cell,token);
+ if(drafts.get(cell)?.token===token)drafts.delete(cell);
+}
+async function dropBatch(){
+ const tag=editing;if(!tag?.draft||!confirm('이 브라우저에 임시 보관한 사진만 지울까요? 저장된 점검 기록은 유지됩니다.'))return;
+ await work(async()=>{await clearBatch(tag);render();recordForm(tag.s.id,tag.r.id);say('임시 보관 사진을 지웠어요.');});
+}
+async function finishBatch(useAI){
+ const tag=editing,batch=tag?.batch;
+ if(!batch?.length)return;
+ if(useAI&&(!aiEnabled||demo))return;
+ if(useAI&&!state.key){say('AI 설정에서 API 키를 입력하거나 대역을 직접 지정해 주세요.');return;}
+ const provider=state.provider,form=body.querySelector('#record-form');
+ if(!form.reportValidity())return;
  await work(async()=>{
-  const box=body.querySelector('#batch-status');box.textContent='선택 탭과 측정값을 읽고 있어요…';
+  const fileInput=form.elements.batch;
+  fileInput.disabled=true;
+  const finish=()=>editing===tag&&allowed;
   try{
-   const blobs=[];for(const entry of batch)blobs.push(await processImage(entry.file,2*1024*1024));
-   const reply=await store.scanBatch({images:await Promise.all(blobs.map(asBase64)),provider,apiKey:state.key,model:state.model[provider]});
-   if(editing!==tag||tag.batch!==batch)return;
-   const scans=Array.isArray(reply?.scans)?reply.scans:[];
-   const assigned=bandAssignments(scans,batch.length);
-   for(let i=0;i<batch.length;i++){batch[i].band=assigned[i];batch[i].scan=scans.find(x=>x.index===i+1);batch[i].blob=blobs[i];}
-   updateBatchUI(assigned.every(Boolean)?'대역을 판독했어요. 아래 버튼으로 배치한 뒤 저장하세요.':'중복되거나 불명확한 대역은 비워뒀어요. 해당 사진의 대역을 직접 골라 주세요.');
-  }catch(err){if(editing===tag&&tag.batch===batch)box.textContent=message(err);throw err;}
- },'사진 대역을 판독하고 있어요…');
+   if(useAI&&!tag.batchReady&&!batch.every(x=>Object.hasOwn(bandLabels,x.band))){
+    updateBatchUI('선택 탭과 측정값을 읽고 있어요…');
+    const reply=await store.scanBatch({images:await Promise.all(batch.map(x=>asBase64(x.blob))),provider,apiKey:state.key,model:state.model[provider]});
+    if(!finish())return;
+    const scans=Array.isArray(reply?.scans)?reply.scans:[],assigned=bandAssignments(scans,batch.length);
+    for(let i=0;i<batch.length;i++){
+     const x=batch[i],band=x.band||assigned[i];
+     x.band=band;x.scan=scans.find(s=>s.index===i+1);
+    }
+   }
+   const assigned=batch.map(x=>x.band);
+   if(assigned.some(k=>!Object.hasOwn(bandLabels,k))||new Set(assigned).size!==assigned.length){
+    await rememberDraftChoices(tag);
+    updateBatchUI('중복되거나 확인할 수 없는 대역이 있어요. 사진은 보관 중이니, 대역을 직접 지정하고 저장해 주세요.');
+    return;
+   }
+   if(!tag.batchReady&&assigned.some(k=>tag.row?.bands?.[k]?.path||tag.picked.has(k))&&!confirm('같은 대역의 사진을 바꿀까요? 새 기록이 저장될 때까지 기존 사진을 유지합니다.')){
+    await rememberDraftChoices(tag);
+    updateBatchUI('기존 기록은 그대로 두었어요. 선택한 사진도 이 브라우저에 보관 중이에요.');
+    return;
+   }
+   await rememberDraftChoices(tag);
+   if(!finish())return;
+   stageBatch(tag,form);
+   const fields=[...form.querySelectorAll('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];
+   try{const saving=commitRecord(form);for(const field of fields)field.disabled=true;await saving;}
+   finally{for(const field of fields)field.disabled=false;}
+   let cleaned=true;
+   try{await clearBatch(tag);}catch{cleaned=false;}
+   if(!finish())return;
+   render();recordForm(tag.s.id,tag.r.id);
+   saveStatus(cleaned?'사진 배치와 기록 저장을 마쳤어요.':'기록은 저장됐어요. 남은 임시 사진은 보관 삭제로 지울 수 있어요.','success',true);
+   say('사진 배치와 기록 저장을 마쳤어요.');
+  }catch(err){
+   if(finish()){
+    updateBatchUI('임시 사진은 남아 있어요. 다시 시도해 주세요.');
+    saveStatus(message(err),'error',true);
+   }
+   throw err;
+  }finally{fileInput.disabled=false;}
+ });
 }
 function setPrimary(k,v){
  const f=body.querySelector('#record-form');if(!f||!v)return;
@@ -399,22 +474,16 @@ function updateReadingsUI(k,items){
  if(!block)return;
  block.innerHTML=readingsMarkup(items);
 }
-function applyBatch(){
- const tag=editing,batch=tag?.batch;if(!batch?.length)return;
- if(batch.some(x=>!Object.hasOwn(bandLabels,x.band))){say('각 사진의 대역을 먼저 선택해 주세요.');return;}
- if(new Set(batch.map(x=>x.band)).size!==batch.length){say('같은 대역에 사진 두 장을 배치할 수 없어요.');return;}
- const replacing=batch.some(x=>tag.row?.bands?.[x.band]?.path||tag.picked.has(x.band));
- if(replacing&&!confirm('같은 대역의 기존 사진을 바꿀까요? 기록 저장 전에는 원본이 유지됩니다.'))return;
- const f=body.querySelector('#record-form');
- for(const x of batch){
-  const k=x.band,blob=x.blob??x.file;tag.batchFiles.set(k,blob);
-  f.elements['file'+k].value='';assignPreview(k,blob);
+function stageBatch(tag,form){
+ for(const x of tag.batch){
+  const k=x.band;tag.batchFiles.set(k,x.blob);
+  form.elements['file'+k].value='';assignPreview(k,x.blob);
   const readings=x.scan?.band===k&&x.scan?.state!=='unclear'?(x.scan?.readings??[]):[];
   tag.readings.set(k,readings);
-  if(!f.elements['ssid'+k].value&&!f.elements['ch'+k].value&&!f.elements['db'+k].value)setPrimary(k,automaticReading(readings,expectedFor(tag.r,k)));
+  if(!form.elements['ssid'+k].value&&!form.elements['ch'+k].value&&!form.elements['db'+k].value)setPrimary(k,automaticReading(readings,expectedFor(tag.r,k)));
   updateReadingsUI(k,readings);
  }
- tag.batch=[];tag.dirty=true;updateBatchUI('사진을 대역별로 배치했어요. 확인 후 기록 저장을 누르세요.');
+ tag.batchReady=true;tag.dirty=true;
 }
 function saveStatus(text,kind='progress',focus=false){
  const box=body.querySelector('#record-save-status');
@@ -454,7 +523,7 @@ function recordForm(sid,rid){
  analysisCard(row?.ai)+
  '<small>AI 분석은 같은 시험실의 사전점검과 오늘의 직전 교시를 따로 비교해요. 비교 기록은 SSID 판독값이 저장되어 있어야 해요.</small>'+
  '<small>이미지나 입력값을 변경했다면 먼저 저장하세요. 미검출은 측정 기기와 위치에 따라 달라질 수 있어요.</small><div id="record-save-status" class="record-save-status" role="status" aria-live="polite" tabindex="-1" hidden></div><div class="dialog-actions record-actions"><button type="button" data-action="close">닫기</button><button class="primary" value="stay">기록 저장</button>'+(nextRoom?'<button value="next" title="'+e(nextRoom.name)+'">저장 후 다음 실</button>':'')+'<button type="button" data-action="analyze" '+(demo||!aiEnabled||!row?.bands||!Object.values(row.bands).some(x=>x.path)?'disabled':'')+'>저장된 기록 AI 분석</button></div></form>'));
- editing={s,r,row,prev,nextRoom,assignment,saving:false,dirty:false,picked:new Set(),batch:[],batchFiles:new Map(),readings:new Map(),uploaded:new Map()};for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
+ editing={s,r,row,prev,nextRoom,assignment,saving:false,dirty:false,picked:new Set(),batch:[],batchReady:false,batchFiles:new Map(),readings:new Map(),uploaded:new Map()};mountDraft(editing,drafts.get(cellId(s.id,r.id)));updateBatchUI();for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
 }
 function setPhotoZoom(full){
  viewer.classList.toggle('photo-full',full);viewerZoom.setAttribute('aria-pressed',String(full));viewerZoom.textContent=full?'화면에 맞춤':'원본 크기';
@@ -500,7 +569,7 @@ async function processImage(file,max=4*1024*1024){if(!file||!['image/png','image
 async function commitRecord(form){
  const tag=editing;
  if(!tag)return;
- if(tag.batch.length)throw Error('선택한 사진은 대역을 확인한 뒤 배치해 주세요.');
+ if(tag.batch.length&&!tag.batchReady)throw Error('임시 사진은 위에서 AI 판독하거나 대역을 지정한 뒤 저장해 주세요.');
  const {s,r,row}=tag, f=new FormData(form), check=cellId(s.id,r.id), now=new Date().toISOString(), uid=user?.uid||'demo',clean=[],bs={};
  const inputs=bands.map(([k,label])=>({k,label,file:tag.batchFiles.get(k)??form.elements['file'+k].files?.[0],batch:tag.batchFiles.has(k),remove:f.has('remove'+k)}));
  const assignment=examValues(form,tag),changeExam=assignment&&canonical(assignment)!==canonical(tag.assignment);
@@ -568,7 +637,10 @@ async function work(fn,label){
  try{await fn();}catch(err){say(message(err));}finally{busy=false;for(const b of buttons)b.disabled=false;}
 }
 async function reload(){
- const [r,s,c,a]=await Promise.all(['rooms','sessions','checks','examAssignments'].map(k=>store.list(k)));Object.assign(state,{rooms:r,sessions:s,checks:c,assignments:a??[]});render();
+ const owner=draftOwner();
+ const [r,s,c,a,savedDrafts]=await Promise.all([...['rooms','sessions','checks','examAssignments'].map(k=>store.list(k)),loadDrafts(owner).catch(()=>[])]);
+ if(owner!==draftOwner()||!allowed)return;
+ drafts=new Map(savedDrafts.map(d=>[d.cell,d]));Object.assign(state,{rooms:r,sessions:s,checks:c,assignments:a??[]});render();
 }
 function exportCsv(){
  const rows=[['날짜','구분','교시','시작','종료','시험실','상태','대역','SSID','채널','dBm','사진','관측','메모','AI 결과','시험 과목','정감독','부감독']];
@@ -577,10 +649,10 @@ function exportCsv(){
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'room-order':if(k!=='route'&&k!=='class')break;state.roomOrder=k;saveRoomOrder();render();app.querySelector('[data-action="room-order"][data-key="'+k+'"]')?.focus({preventScroll:true});break;case'edit-route':editRoute();break;case'tab' :importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
+ switch(b.dataset.action){case'room-order':if(k!=='route'&&k!=='class')break;state.roomOrder=k;saveRoomOrder();render();app.querySelector('[data-action="room-order"][data-key="'+k+'"]')?.focus({preventScroll:true});break;case'edit-route':editRoute();break;case'tab' :importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':finishBatch(true);break;case'apply-batch':finishBatch(false);break;case'drop-batch':dropBatch();break;case'draft-next':if(editing?.draft&&editing.nextRoom){recordForm(editing.s.id,editing.nextRoom.id);dialog.scrollTop=0;}break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
-document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-')){if(x.name==='exam-no-exam'||x.name==='exam-subject')syncExamEditor(x.form,x.name==='exam-subject');return;}editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
-document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
+document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-')){if(x.name==='exam-no-exam'||x.name==='exam-subject')syncExamEditor(x.form,x.name==='exam-subject');return;}if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const tag=editing,item=tag.batch[Number(x.dataset.batchSlot)];if(item){if(tag.batchReady){say('저장 재시도 중에는 대역을 바꿀 수 없어요. 다른 대역에 넣으려면 다시 열어 주세요.');updateBatchUI();return;}item.band=x.value;}return;}editing.dirty=true;if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
+document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&x.name!=='batch'&&x.dataset.batchSlot===undefined&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
 document.addEventListener('invalid',ev=>{
  const field=ev.target;if(!field.closest('#record-form'))return;
  const label=field.closest('label')?.textContent?.trim()??'입력값';
@@ -592,11 +664,12 @@ document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-fo
  if(f.id==='room-form'){const name=String(a.get('name')).trim();if(!name)throw Error('시험실 이름을 입력하세요.');const r={id:k||id(),name,ssids:split(a.get('ssids')),ssidsByBand:Object.fromEntries(bands.map(([b])=>[b,split(a.get('ssid'+b))])),archived:a.has('archived')};await store.save('rooms',r);dialog.close();await reload();say('시험실을 저장했어요.');}
  if(f.id==='session-form'||f.id==='bulk-form'){const date=a.get('date'),kind=a.get('kind'),list=f.id==='bulk-form'?periods(a.get('periods')):[{title:String(a.get('title')).trim(),start:normalizeTime(a.get('start')),end:normalizeTime(a.get('end'))}];for(const s of list){const p=sessionProblem(date,s.start,s.end);if(!s.title||p)throw Error(p||'교시 이름을 입력하세요.');}if(new Set(list.map(s=>s.title+'|'+s.start)).size!==list.length)throw Error('같은 교시가 두 번 입력됐어요.');for(const s of list){if(state.sessions.some(x=>x.id!==k&&!x.archived&&!x.deletedAt&&x.date===date&&x.title===s.title&&x.start===s.start))throw Error('이미 같은 이름과 시작 시간의 교시가 있어요.');}const before=k?idx(state.sessions,k):null; if(k&&(!before||before.deletedAt))throw Error('휴지통의 교시는 먼저 복원해 주세요.'); const ops=list.map(s=>({collection:'sessions',before,row:{...before,...s,id:k||id(),date,kind,archived:a.has('archived')}}));await store.applyPlan(ops);state.date=date;dialog.close();await reload();say('교시를 저장했어요.');}
  if(f.id==='record-form'){
-  const {s,r,nextRoom}=editing;
+  const tag=editing,{s,r,nextRoom}=tag;
   const fields=[...f.querySelectorAll('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];
   try{const saving=commitRecord(f);for(const field of fields)field.disabled=true;await saving;}
   catch(err){saveStatus(message(err),'error',true);throw err;}
   finally{for(const field of fields)field.disabled=false;}
+  if(tag.batchReady)await clearBatch(tag).catch(()=>{});
   render();recordForm(s.id,goNext&&nextRoom?nextRoom.id:r.id);dialog.scrollTop=0;saveStatus('점검 기록을 저장했어요.','success');say('점검 기록을 저장했어요.');
  }
  if(f.id==='ai-settings'){
@@ -611,7 +684,7 @@ document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-fo
 async function start(){
  if(demo){store=demoStore();user=store.user;allowed=true;try{if(!(await store.list('rooms')).length&&!(await store.list('sessions')).length){const r={id:id(),name:'예시 1고사실',ssids:['SCHOOL-EXAM'],ssidsByBand:{},archived:false};const s={id:id(),date:state.date,title:'1교시',start:'09:00',end:'09:50',kind:'test',archived:false};await store.save('rooms',r);await store.save('sessions',s);}await reload();}catch(e){error=message(e);render();}return;}
  if(!firebaseConfig){render();return;}
- try{store=await cloudStore(firebaseConfig,functionsRegion);store.onUser(async(u,ok,err)=>{user=u;allowed=ok;error=err?'권한을 확인하지 못했어요: '+message(err):'';if(ok){try{if(activeUid!==u.uid){photoCache.clear();if(dialog.open)dialog.close();await restoreAI(u.uid);}if(user?.uid===u.uid&&allowed)await reload();}catch(e){error=message(e);render();}}else{photoCache.clear();resetAI();state.rooms=[];state.sessions=[];state.checks=[];state.assignments=[];importPreview=null;if(dialog.open)dialog.close();render();}});}catch(e){error='Firebase 연결 실패: '+message(e);render();}
+ try{store=await cloudStore(firebaseConfig,functionsRegion);store.onUser(async(u,ok,err)=>{user=u;allowed=ok;error=err?'권한을 확인하지 못했어요: '+message(err):'';if(ok){try{if(activeUid!==u.uid){photoCache.clear();if(dialog.open)dialog.close();await restoreAI(u.uid);}if(user?.uid===u.uid&&allowed)await reload();}catch(e){error=message(e);render();}}else{photoCache.clear();resetAI();drafts.clear();state.rooms=[];state.sessions=[];state.checks=[];state.assignments=[];importPreview=null;if(dialog.open)dialog.close();render();}});}catch(e){error='Firebase 연결 실패: '+message(e);render();}
 }
 readRoomOrder();
 start();

@@ -119,3 +119,6 @@
 .room-order-toggle button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
 .room-order-note{color:var(--muted);font-size:.85rem;margin:0 0 8px}
 .route-stop{display:inline-grid;place-items:center;min-width:1.42rem;min-height:1.42rem;padding:0 .22rem;margin-right:.2rem;border-radius:50%;font-size:.76rem;background:#dce8f1;color:#19364a}
+.tile .draft-badge{display:inline-block;margin:.35rem 0 .06rem;background:#fff0cb;color:#72470c;max-width:100%;white-space:normal}
+#batch-actions:not([hidden]){flex-wrap:wrap;gap:6px}
+#batch-actions button{min-height:44px}
