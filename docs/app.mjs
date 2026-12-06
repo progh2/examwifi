@@ -6,10 +6,11 @@ import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
 import {createPhotoCache} from './photo-cache.mjs?v=20261206i';
 import {NO_EXAM,isNoExam,examSubject,classroomTone} from './exam-status.mjs?v=20261206l';
 import {cloudStore,demoStore} from './store.mjs?v=20261206f';
+import {orderedRooms,parseRoute,roomKey,routeRank} from './room-order.mjs?v=20261206m';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const viewer=document.querySelector('#photo-viewer'),viewerImg=document.querySelector('#photo-image'),viewerTitle=document.querySelector('#photo-title'),viewerZoom=document.querySelector('#photo-zoom'),viewerError=document.querySelector('#photo-error');
 const photoCache=createPhotoCache(),previewUrls=new Map();
-const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false,trashOpen:false};
+const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false,trashOpen:false,roomOrder:'class',route:[]};
 let store,user,allowed=false,busy=false,error='',toastTimer,editing,importPreview,activeUid='',keySlots={},urls=[];
 const demo=new URLSearchParams(location.search).get('demo')==='1';
 const say=(msg)=>{toast.textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.textContent='',3600);};
@@ -19,7 +20,33 @@ const map=(arr,fn)=>arr.map(fn).join('');
 const option=(x,l,s)=>'<option value="'+e(x)+'"'+(x===s?' selected':'')+'>'+e(l)+'</option>';
 const kinds={exam:'고사',test:'테스트'};
 const controls=(...args)=>args.join('');
-function selected(){return state.rooms.filter(x=>!x.archived).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));}
+const orderStorage='examwifi-grid-order-v1';
+function saveRoomOrder(){
+ try{localStorage.setItem(orderStorage,JSON.stringify({mode:state.roomOrder,route:state.route}));}catch{}
+}
+function readRoomOrder(){
+ try{
+  const pref=JSON.parse(localStorage.getItem(orderStorage)||'null');
+  if(Array.isArray(pref?.route)){state.route=parseRoute(pref.route.join('\n'));if(pref.mode==='route')state.roomOrder='route';}
+ }catch{}
+ const fragment=new URLSearchParams(location.hash.slice(1));
+ if(!fragment.has('route'))return;
+ try{
+  history.replaceState(history.state,'',location.pathname+location.search);
+  const route=parseRoute(fragment.get('route'));
+  if(route.length){state.route=route;state.roomOrder='route';saveRoomOrder();}
+ }catch(err){say(message(err));}
+}
+function selected(){return orderedRooms(state.rooms,state.roomOrder,state.route);}
+function roomOrderControls(){
+ return '<div class="room-order-bar"><div class="room-order-toggle" role="group" aria-label="시험실 정렬">'+
+ map([['route','순회 정렬'],['class','반별 정렬']],([key,label])=>'<button type="button" data-action="room-order" data-key="'+key+'" aria-pressed="'+(state.roomOrder===key)+'">'+label+'</button>')+
+ '</div><button type="button" data-action="edit-route">순회 순서 설정</button></div>'+
+ (state.roomOrder==='route'?(state.route.length?'<p class="room-order-note">'+state.route.length+'곳 순회 순서 · 목록에 없는 시험실은 뒤에 표시돼요.</p>':'<p class="room-order-note">순회 순서를 설정하면 등록한 순서대로 표시돼요.</p>'):'');
+}
+function editRoute(){
+ show(frame('순회 순서 설정','<form id="route-form" class="stack"><label>시험실 이름 순서<textarea name="route" rows="7" maxlength="10099" placeholder="한 줄에 한 곳씩 또는 쉼표로 구분">'+e(state.route.join('\n'))+'</textarea></label><p class="muted">이 브라우저에만 저장되며, 점검 기록과 시험실 정보는 변경하지 않아요.</p><button class="primary">순회 순서 저장</button></form>'));
+}
 function dates(){return [...new Set(state.sessions.filter(s=>!s.deletedAt).map(s=>s.date))].sort();}
 const dateNavButtons=()=>'<div class="row date-nav" role="group" aria-label="날짜 이동"><button type="button" data-action="today">오늘</button><button type="button" data-action="date-prev">이전</button><button type="button" data-action="date-next">다음</button></div>';
 const dateNavStatus=()=>'<p class="date-nav-status" data-date-status role="status" aria-live="polite"></p>';
@@ -60,18 +87,20 @@ function render(){
  (state.tab==='overview'?overview(slots,rooms):state.tab==='rooms'?roomList():state.tab==='schedule'?scheduleList():settings());
 }
 function overview(slots,rooms){
+ const rank=state.roomOrder==='route'?routeRank(state.route):new Map();
  return '<div class="toolbar"><div class="row date-row"><label>점검 날짜<input id="day" type="date" value="'+e(state.date)+'"></label>'+
  (dates().length?'<label>등록된 날짜<select id="savedDay">'+option('','날짜 선택','')+map(dates(),d=>option(d,d,state.date))+'</select></label>':'')+
  '<label class="checkbox"><input id="only" type="checkbox" '+(state.only?'checked':'')+'> 확인 필요만</label></div><div class="row compact-actions">'+dateNavButtons()+'<span class="grow"></span><button data-action="reload">새로고침</button><button data-action="export">선택일 CSV</button></div>'+dateNavStatus()+'</div>'+
  (!rooms.length||!slots.length?'<div class="empty">'+(!rooms.length?'시험실과 기준 SSID를 먼저 등록하세요. ':'')+(!slots.length?'이 날짜에 등록된 교시가 없어요.':'')+'<p>'+(!rooms.length?'<button class="primary" data-action="room">시험실 추가</button> ':'')+(!slots.length?'<button data-action="session">교시 추가</button>':'')+'</p></div>':'')+
+ roomOrderControls()+
  (rooms.some(r=>classroomTone(r.name))||slots.some(s=>rooms.some(r=>isNoExam(examFor(s,r)?.subject)))?
  '<div class="class-legend" aria-label="점검표 색상 안내"><span class="legend-sky">1~4반</span><span class="legend-pink">5~6반</span><span class="legend-no-exam">시험 없음</span></div>':'')+
  map(slots,s=>{
  const excluded=rooms.filter(r=>isNoExam(examFor(s,r)?.subject)).length;
  const visible=rooms.filter(r=>!state.only||(!isNoExam(examFor(s,r)?.subject)&&found(s,r).st==='attention'));
  return '<section class="group"><div class="section-title"><div><h2>'+e(s.title)+'</h2><small>'+e(s.start)+'–'+e(s.end)+' · '+(kinds[s.kind]??'고사')+'</small></div><span class="badge">'+rooms.length+'개 실'+(excluded?' · 시험 없음 '+excluded:'')+'</span></div><div class="grid">'+map(visible,r=>{
- const exam=examFor(s,r),noExam=isNoExam(exam?.subject),tone=classroomTone(r.name);
- const start='<button class="tile'+(tone?' class-group-'+tone:'')+(noExam?' is-no-exam':'')+'" data-action="cell" data-key="'+e(s.id)+'" data-room="'+e(r.id)+'"><span class="cell-head"><strong>'+e(r.name)+'</strong>';
+ const exam=examFor(s,r),noExam=isNoExam(exam?.subject),tone=classroomTone(r.name),stop=rank.get(roomKey(r.name));
+ const start='<button class="tile'+(tone?' class-group-'+tone:'')+(noExam?' is-no-exam':'')+'" data-action="cell" data-key="'+e(s.id)+'" data-room="'+e(r.id)+'"><span class="cell-head"><strong>'+(stop?'<span class="route-stop" aria-label="순회 '+stop+'번">'+stop+'</span> ':'')+e(r.name)+'</strong>';
  if(noExam)return start+'<span class="badge no-exam-badge">시험 없음</span></span><small>점검 대상 아님</small></button>';
  const {row,notices,st}=found(s,r);
  return start+'<span class="badge '+st+'">'+statusLabels[st]+'</span></span>'+examLabel(exam)+'<span class="bandlist">'+map(bands,([k,l])=>'<span class="pill '+(row?.bands?.[k]?.path?'have':'')+'">'+l+(row?.bands?.[k]?.path?' ✓':row?.bands?.[k]?.visibility==='absent'?' !':row?.bands?.[k]?.visibility==='not_applicable'?' —':'')+'</span>')+'</span><small>'+e(notices[0]||(row?.ai?.stale?'이전 AI 분석 · 재분석 필요':row?.ai?.summary)||r.ssids?.join(', ')||'')+'</small></button>';
@@ -410,7 +439,7 @@ function readableSaveError(phase,err){
 }
 function recordForm(sid,rid){
  const s=idx(state.sessions,sid),r=idx(state.rooms,rid);if(!s||s.deletedAt||!r)return;
- const {row,prev,notices}=found(s,r);const assignment=examFor(s,r);const old=prev?idx(state.sessions,prev.sessionId):null;const roomOrder=selected();const nextRoom=roomOrder[roomOrder.findIndex(x=>x.id===r.id)+1]??null;
+ const {row,prev,notices}=found(s,r);const assignment=examFor(s,r);const old=prev?idx(state.sessions,prev.sessionId):null;const roomOrder=selected();const nextRoom=roomOrder.slice(roomOrder.findIndex(x=>x.id===r.id)+1).find(x=>!isNoExam(examFor(s,x)?.subject))??null;
  resetUrls();show(frame(r.name+' · '+s.title,'<p class="muted">'+e(s.date)+' '+e(s.start)+'–'+e(s.end)+(old?' · 직전 기록: '+e(old.date)+' '+e(old.title):' · 비교할 직전 기록 없음')+'</p>'+
  '<form id="record-form" class="stack">'+examEditor(assignment)+batchPanel()+'<div class="band-jumps" aria-label="대역 바로가기">'+map(bands,([k,l])=>'<button type="button" data-action="band-jump" data-key="'+k+'">'+l+(row?.bands?.[k]?.path?' ✓':'')+'</button>')+'</div><div class="three record-bands">'+map(bands,([k,label])=>{
  const b=row?.bands?.[k]??{},ssids=r.ssidsByBand?.[k]?.length?r.ssidsByBand[k]:(r.ssids??[]);
@@ -544,7 +573,7 @@ function exportCsv(){
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
+ switch(b.dataset.action){case'room-order':if(k!=='route'&&k!=='class')break;state.roomOrder=k;saveRoomOrder();render();app.querySelector('[data-action="room-order"][data-key="'+k+'"]')?.focus({preventScroll:true});break;case'edit-route':editRoute();break;case'tab' :importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
 document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-')){if(x.name==='exam-no-exam'||x.name==='exam-subject')syncExamEditor(x.form,x.name==='exam-subject');return;}editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
@@ -555,6 +584,7 @@ document.addEventListener('invalid',ev=>{
 },true);
 document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-form')&&f.id!=='ai-settings')return;ev.preventDefault();const a=new FormData(f), k=f.dataset.key, goNext=ev.submitter?.value==='next';
  work(async()=>{
+ if(f.id==='route-form'){const route=parseRoute(a.get('route'));state.route=route;state.roomOrder=route.length?'route':'class';saveRoomOrder();dialog.close();render();say(route.length?'순회 순서를 저장했어요.':'순회 순서를 비웠어요.');}
  if(f.id==='room-form'){const name=String(a.get('name')).trim();if(!name)throw Error('시험실 이름을 입력하세요.');const r={id:k||id(),name,ssids:split(a.get('ssids')),ssidsByBand:Object.fromEntries(bands.map(([b])=>[b,split(a.get('ssid'+b))])),archived:a.has('archived')};await store.save('rooms',r);dialog.close();await reload();say('시험실을 저장했어요.');}
  if(f.id==='session-form'||f.id==='bulk-form'){const date=a.get('date'),kind=a.get('kind'),list=f.id==='bulk-form'?periods(a.get('periods')):[{title:String(a.get('title')).trim(),start:normalizeTime(a.get('start')),end:normalizeTime(a.get('end'))}];for(const s of list){const p=sessionProblem(date,s.start,s.end);if(!s.title||p)throw Error(p||'교시 이름을 입력하세요.');}if(new Set(list.map(s=>s.title+'|'+s.start)).size!==list.length)throw Error('같은 교시가 두 번 입력됐어요.');for(const s of list){if(state.sessions.some(x=>x.id!==k&&!x.archived&&!x.deletedAt&&x.date===date&&x.title===s.title&&x.start===s.start))throw Error('이미 같은 이름과 시작 시간의 교시가 있어요.');}const before=k?idx(state.sessions,k):null; if(k&&(!before||before.deletedAt))throw Error('휴지통의 교시는 먼저 복원해 주세요.'); const ops=list.map(s=>({collection:'sessions',before,row:{...before,...s,id:k||id(),date,kind,archived:a.has('archived')}}));await store.applyPlan(ops);state.date=date;dialog.close();await reload();say('교시를 저장했어요.');}
  if(f.id==='record-form'){
@@ -579,4 +609,5 @@ async function start(){
  if(!firebaseConfig){render();return;}
  try{store=await cloudStore(firebaseConfig,functionsRegion);store.onUser(async(u,ok,err)=>{user=u;allowed=ok;error=err?'권한을 확인하지 못했어요: '+message(err):'';if(ok){try{if(activeUid!==u.uid){photoCache.clear();if(dialog.open)dialog.close();await restoreAI(u.uid);}if(user?.uid===u.uid&&allowed)await reload();}catch(e){error=message(e);render();}}else{photoCache.clear();resetAI();state.rooms=[];state.sessions=[];state.checks=[];state.assignments=[];importPreview=null;if(dialog.open)dialog.close();render();}});}catch(e){error='Firebase 연결 실패: '+message(e);render();}
 }
+readRoomOrder();
 start();

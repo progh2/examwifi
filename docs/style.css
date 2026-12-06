@@ -113,3 +113,9 @@
 .legend-sky{background:#edf7ff}.legend-pink{background:#fff0f6}.legend-no-exam{background:#f0f2f4}
 .exam-none-toggle{margin-top:10px}
 .exam-fields[hidden],.exam-no-study[hidden]{display:none}
+.room-order-bar,.room-order-toggle{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.room-order-bar{margin:6px 0 10px}
+.room-order-bar button{min-height:44px}
+.room-order-toggle button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.room-order-note{color:var(--muted);font-size:.85rem;margin:0 0 8px}
+.route-stop{display:inline-grid;place-items:center;min-width:1.42rem;min-height:1.42rem;padding:0 .22rem;margin-right:.2rem;border-radius:50%;font-size:.76rem;background:#dce8f1;color:#19364a}
