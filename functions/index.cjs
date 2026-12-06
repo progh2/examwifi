@@ -50,3 +50,17 @@ exports.analyzeWifi=onCall({region:'asia-northeast3',timeoutSeconds:120,maxInsta
  try{return parseAI(await makeAnalysis({provider,model,apiKey,images,metadata}));}
  catch(err){if(err.code==='UPSTREAM_AUTH')fail('failed-precondition','API 키 또는 모델 접근 권한을 확인해 주세요.');if(err.code==='UPSTREAM_LIMIT')fail('resource-exhausted','AI 서비스의 한도 또는 결제 상태를 확인해 주세요.');fail('unavailable','AI 분석에 실패했어요. 제공사 설정과 모델 ID를 확인하거나 다시 시도해 주세요.');}
 });
+
+// Block unapproved Google accounts before Firebase returns a session or creates a user.
+const {beforeUserCreated,beforeUserSignedIn}=require('firebase-functions/v2/identity');
+const {defineString}=require('firebase-functions/params');
+const {allowedGoogleAccount}=require('./auth-gate.cjs');
+const authAllowedGoogleEmails=defineString('EXAMWIFI_ALLOWED_GOOGLE_EMAILS');
+function requireAllowedGoogle(event) {
+  if (!allowedGoogleAccount(event,authAllowedGoogleEmails.value())) {
+    throw new HttpsError('permission-denied','This Google account is not approved for Exam Wi-Fi.');
+  }
+}
+const authOptions={region:'asia-northeast3',minInstances:0,maxInstances:2};
+exports.examwifiBeforeCreate=beforeUserCreated(authOptions,requireAllowedGoogle);
+exports.examwifiBeforeSignIn=beforeUserSignedIn(authOptions,requireAllowedGoogle);

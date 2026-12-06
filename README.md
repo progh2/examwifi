@@ -65,3 +65,15 @@ python3 -m http.server 8000 --directory docs
 - [GitHub Pages 게시 방식](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 테스트: `node --test tests/core.test.mjs tests/providers.test.cjs`. Chromium·Python Playwright가 있으면 로컬 데모 서버를 연 뒤 `DEMO_URL=http://localhost:8000/ CHROMIUM=실행파일경로 python3 tests/browser_demo.py`로 모바일 흐름을 확인할 수 있습니다. 보안 규칙 연동 테스트는 Firebase Emulators와 `@firebase/rules-unit-testing`, `firebase`가 설치된 환경에서 `firebase emulators:exec --project demo-exam-wifi --only firestore,storage "node tests/firebase-rules.test.cjs"`로 실행합니다.
+
+### Firebase Auth에서 로그인 자체를 제한하려면
+
+기록 열람 권한은 Firestore의 `access/{이메일}` 문서에서 관리합니다. Google 계정의 신규 가입·로그인 단계에서도 거절하려면, Firebase Authentication with Identity Platform과 Blaze를 사용하는 프로젝트에 아래 두 차단 함수를 배포하세요. 배포된 인증 차단 함수는 삭제하기 전에 Identity Platform에서 연결을 해제해야 합니다.
+
+실제 허용 이메일은 공개 저장소가 아니라 로컬 `functions/.env.<프로젝트ID>`에 `EXAMWIFI_ALLOWED_GOOGLE_EMAILS` 변수로 쉼표로 구분해 설정하세요. 두 허용 목록은 함께 관리하세요.
+
+```sh
+firebase deploy --project PROJECT_ID --only functions:examwifiBeforeCreate,functions:examwifiBeforeSignIn
+```
+
+Identity Platform에서 두 트리거가 등록되었는지 확인한 후에 웹 앱을 연결하세요.
