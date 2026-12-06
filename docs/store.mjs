@@ -1,4 +1,4 @@
-import {canonical} from './exam-plan.mjs?v=20261206d';
+import {canonical} from './exam-plan.mjs?v=20261206e';
 const disk = () => new Promise((ok,no)=>{const r=indexedDB.open('exam-wifi-demo-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
 async function local(key, value, write=false) {
  const db=await disk();try{return await new Promise((ok,no)=>{const tx=db.transaction('data',write?'readwrite':'readonly'),o=tx.objectStore('data'),r=write?(value===undefined?o.delete(key):o.put(value,key)):o.get(key);tx.oncomplete=()=>ok(r.result);tx.onerror=()=>no(tx.error);tx.onabort=()=>no(tx.error||Error('저장 취소'));});}finally{db.close();}

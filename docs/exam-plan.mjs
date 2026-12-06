@@ -1,4 +1,4 @@
-import {cellId,defaultEndTime,normalizeTime,sessionProblem} from './core.mjs?v=20261206d';
+import {cellId,defaultEndTime,normalizeTime,sessionProblem} from './core.mjs?v=20261206e';
 export const planHeaders=['날짜','교시','시작','종료','시험실','시험 과목','정감독','부감독','구분'];
 export const planFields=['subject','chief','assistant'];
 const aliases={

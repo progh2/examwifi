@@ -40,7 +40,7 @@ with sync_playwright() as p:
   page.goto(base)
   page.get_by_role("button",name="설정",exact=True).click()
   page.locator("[name=key]").fill("fake-key-for-mock-data")
-  page.get_by_role("button",name="현재 탭에 적용").click()
+  page.get_by_role("button",name="AI 설정 적용").click()
   page.get_by_role("button",name="점검표").click()
   page.get_by_role("button",name="테스트실",exact=False).click()
   d=page.locator("dialog")

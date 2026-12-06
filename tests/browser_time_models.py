@@ -67,7 +67,7 @@ with sync_playwright() as p:
     expect(page.locator("[name=model]")).to_have_value("gpt-6.2-sol")
     expect(key).to_have_value("")
     assert page.evaluate("localStorage.length") == 0
-    page.get_by_role("button",name="현재 탭에 적용").click()
+    page.get_by_role("button",name="AI 설정 적용").click()
     expect(choices).to_have_value("gpt-6.2-sol")
     page.locator("[name=provider]").select_option("anthropic")
     expect(choices).to_have_count(0)

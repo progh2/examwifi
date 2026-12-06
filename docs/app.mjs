@@ -1,11 +1,12 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
-import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes} from './core.mjs?v=20261206d';
-import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206d';
-import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206d';
-import {cloudStore,demoStore} from './store.mjs?v=20261206d';
+import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes} from './core.mjs?v=20261206e';
+import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206e';
+import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206e';
+import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
+import {cloudStore,demoStore} from './store.mjs?v=20261206e';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
-const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false};
-let store,user,allowed=false,busy=false,error='',toastTimer,editing,importPreview,urls=[];
+const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false};
+let store,user,allowed=false,busy=false,error='',toastTimer,editing,importPreview,activeUid='',keySlots={},urls=[];
 const demo=new URLSearchParams(location.search).get('demo')==='1';
 const say=(msg)=>{toast.textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.textContent='',3600);};
 const message=(err)=>err?.message||String(err);
@@ -127,12 +128,52 @@ async function applyImport(){
   say('시험표를 반영했어요. 첫 날짜의 교시를 표시합니다.');
  },'시험표를 저장하고 있어요…');
 }
-function clearAIKey(){state.key='';state.models=[];state.modelStatus='';}
+function clearAIKey(){state.key='';state.remember=false;state.models=[];state.modelStatus='';}
+function selectAIProvider(p){
+ clearAIKey();state.provider=p;
+ const slot=keySlots[p];
+ if(slot){state.key=slot.key;state.remember=slot.remember;state.model[p]=slot.model;}
+}
+function resetAI(){
+ keySlots={};clearAIKey();state.provider='openai';state.model={...defaultModels};activeUid='';
+}
+async function restoreAI(uid){
+ resetAI();activeUid=uid;
+ try{
+  const prefs=await getAiPrefs(uid);
+  if(activeUid!==uid||user?.uid!==uid||!allowed)return;
+  keySlots=Object.fromEntries(Object.entries(prefs.result).map(([p,value])=>[p,{...value,remember:true}]));
+  selectAIProvider(prefs.selected);
+ }catch{/* browser storage can be disabled; temporary use still works */}
+}
+async function applyAI({provider,key,model,remember}){
+ const uid=activeUid, old=keySlots[provider];
+ if(key&&!/^[!-~]{12,300}$/.test(key))throw Error('API 키를 확인해 주세요.');
+ if(remember&&!key)throw Error('먼저 API 키를 입력해 주세요.');
+ let persisted=old?.remember??false;
+ if(uid&&(remember||persisted)){
+  try{await putAiPref(uid,provider,remember?{key,model}:null);persisted=remember;}
+  catch{throw Error('브라우저 저장 설정을 바꾸지 못했어요. 사이트 저장소가 허용되어 있는지 확인해 주세요.');}
+ }
+ if(activeUid!==uid||!allowed||state.provider!==provider)return '';
+ if(key&&key!==state.key){state.models=[];state.modelStatus='';}
+ keySlots[provider]={key,model,remember:persisted};
+ state.key=key;state.model[provider]=model;state.remember=persisted;
+ return persisted?'이 브라우저에 키와 모델을 기억했어요.':'이 탭에만 적용했어요.';
+}
+async function forgetAI(){
+ const provider=state.provider;
+ await work(async()=>{
+  if(keySlots[provider]?.remember)await putAiPref(activeUid,provider,null);
+  delete keySlots[provider];clearAIKey();state.model[provider]=defaultModels[provider];render();
+  say('이 제공사의 키를 지웠어요.');
+ });
+}
 function settings(){
  const disabled=demo||!aiEnabled?' disabled':'';
- return importSection()+'<section class="card settings stack"><h2>AI 분석 설정</h2><div class="banner">'+(demo?'데모는 외부 AI를 호출하지 않아요.':aiEnabled?'키는 이 탭의 메모리에만 유지됩니다. 모델 목록을 불러올 때는 키만, 분석할 때는 선택한 제공사에 스크린샷도 전송합니다.':'배포 설정에서 AI 연동이 꺼져 있어요.')+'</div><form class="stack" id="ai-settings"><label>제공사<select name="provider" id="provider">'+option('openai','OpenAI',state.provider)+option('anthropic','Claude (Anthropic)',state.provider)+'</select></label><label>API 키<input name="key" type="password" autocomplete="off" placeholder="'+(state.key?'현재 탭에 키 있음 · 바꿀 때만 입력':'API 키 입력')+'" maxlength="300"'+disabled+'></label><div class="row"><button type="button" data-action="list-models"'+disabled+'>모델 불러오기</button><button type="button" data-action="clear-key"'+disabled+'>키 지우기</button></div>'+
+ return importSection()+'<section class="card settings stack"><h2>AI 분석 설정</h2><div class="banner">'+(demo?'데모는 외부 AI를 호출하지 않아요.':aiEnabled?'기본은 이 탭에서만 사용합니다. 원하면 같은 브라우저에서 Google 계정별로 키와 모델을 기억할 수 있어요. 분석할 때는 키와 사진이 선택한 AI 제공사로 전송됩니다.':'배포 설정에서 AI 연동이 꺼져 있어요.')+'</div><form class="stack" id="ai-settings"><label>제공사<select name="provider" id="provider">'+option('openai','OpenAI',state.provider)+option('anthropic','Claude (Anthropic)',state.provider)+'</select></label><label>API 키<input name="key" type="password" autocomplete="off" placeholder="'+(state.key?(state.remember?'이 브라우저에 저장됨 · 바꿀 때만 입력':'현재 탭에 키 있음 · 바꿀 때만 입력'):'API 키 입력')+'" maxlength="300"'+disabled+'></label><label class="checkbox"><input name="remember" type="checkbox" '+(state.remember?'checked':'')+disabled+'> 이 브라우저에서 키와 모델 기억</label><small>Firebase나 다른 기기에 저장·동기화하지 않아요. 공유 브라우저이거나 같은 GitHub Pages 도메인의 다른 사이트를 신뢰할 수 없다면 저장하지 마세요.</small><div class="row"><button type="button" data-action="list-models"'+disabled+'>모델 불러오기</button><button type="button" data-action="clear-key"'+disabled+'>이 제공사의 키 지우기</button></div>'+
   (state.models.length?'<label>이미지 분석 모델<select name="modelList">'+option('','모델 선택',state.model[state.provider])+map(state.models,m=>option(m.id,m.label,state.model[state.provider]))+'</select></label>':'')+
-  '<p class="muted model-status" role="status">'+e(state.modelStatus||'키를 입력하고 모델 불러오기를 누르세요.')+'</p><label>모델 ID (직접 입력 가능)<input name="model" required maxlength="60" value="'+e(state.model[state.provider])+'"'+disabled+'></label><div class="row"><button class="primary"'+disabled+'>현재 탭에 적용</button></div></form><p class="muted">ChatGPT Plus 구독과 API 과금은 별개예요. 업체 전송이 허용된 자료만 사용하고, 학생 정보나 외부 SSID가 찍혔다면 먼저 가려 주세요.</p></section>';
+  '<p class="muted model-status" role="status">'+e(state.modelStatus||'키를 입력하고 모델 불러오기를 누르세요.')+'</p><label>모델 ID (직접 입력 가능)<input name="model" required maxlength="60" value="'+e(state.model[state.provider])+'"'+disabled+'></label><div class="row"><button class="primary"'+disabled+'>AI 설정 적용</button></div></form><p class="muted">ChatGPT Plus 구독과 API 과금은 별개예요. 업체 전송이 허용된 자료만 사용하고, 학생 정보나 외부 SSID가 찍혔다면 먼저 가려 주세요.</p></section>';
 }
 async function loadModels(button){
  if(demo||!aiEnabled)return;
@@ -144,15 +185,13 @@ async function loadModels(button){
  try{
   const {models}=await store.listModels({provider,apiKey:key});
   if(!f.isConnected||state.provider!==provider)return;
-  const prior=f.elements.model.value.trim();
-  state.models=models;state.key=key;
-  state.modelStatus=models.length?models.length+'개 모델을 불러왔어요. 선택을 바꾼 뒤 현재 탭에 적용하세요.':'이 키에서 이미지 분석용 모델을 찾지 못했어요. 지원되는 모델 ID를 직접 입력할 수도 있어요.';
+  const prior=f.elements.model.value.trim(), chosen=models.find(m=>m.id===prior)||models.find(m=>m.id===defaultModels[provider])||models.find(m=>/(?:^|[-.])(?:haiku|luna|mini|nano)(?:[-.]|$)/.test(m.id))||models[0];
+  await applyAI({provider,key,model:chosen?.id||prior||defaultModels[provider],remember:f.elements.remember.checked});
+  if(!f.isConnected||state.provider!==provider)return;
+  state.models=models;
+  state.modelStatus=models.length?models.length+'개 모델을 불러왔어요. 선택을 바꾼 뒤 AI 설정 적용을 누르세요.':'이 키에서 이미지 분석용 모델을 찾지 못했어요. 지원되는 모델 ID를 직접 입력할 수도 있어요.';
   render();
-  const next=document.querySelector('#ai-settings');
-  if(models.length){
-   const ranked=models.find(m=>m.id===prior)||models.find(m=>m.id===defaultModels[provider])||models.find(m=>/(?:^|[-.])(?:haiku|luna|mini|nano)(?:[-.]|$)/.test(m.id))||models[0];
-   state.model[provider]=ranked.id;next.elements.modelList.value=ranked.id;next.elements.model.value=ranked.id;next.elements.modelList.focus();
-  }else if(prior){next.elements.model.value=prior;}
+  document.querySelector('#ai-settings').elements.modelList?.focus();
  }catch(err){if(f.isConnected){status.textContent=message(err);say(message(err));}}
  finally{for(const node of fields)node.disabled=false;}
 }
@@ -345,21 +384,27 @@ function exportCsv(){
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':clearAIKey();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'use-reading':useReading(k,Number(b.dataset.index));break;case'cell':recordForm(k,b.dataset.room);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':clearAIKey();render();say('이 탭의 API 키를 지웠어요.');break;}
+ switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'use-reading':useReading(k,Number(b.dataset.index));break;case'cell':recordForm(k,b.dataset.room);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
-document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)clearAIKey();state.provider=x.value;render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-'))return;editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
+document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-'))return;editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-'))editing.dirty=true;if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
 document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-form')&&f.id!=='ai-settings')return;ev.preventDefault();const a=new FormData(f), k=f.dataset.key, goNext=ev.submitter?.value==='next';
  work(async()=>{
  if(f.id==='room-form'){const name=String(a.get('name')).trim();if(!name)throw Error('시험실 이름을 입력하세요.');const r={id:k||id(),name,ssids:split(a.get('ssids')),ssidsByBand:Object.fromEntries(bands.map(([b])=>[b,split(a.get('ssid'+b))])),archived:a.has('archived')};await store.save('rooms',r);dialog.close();await reload();say('시험실을 저장했어요.');}
  if(f.id==='session-form'||f.id==='bulk-form'){const date=a.get('date'),kind=a.get('kind'),list=f.id==='bulk-form'?periods(a.get('periods')):[{title:String(a.get('title')).trim(),start:normalizeTime(a.get('start')),end:normalizeTime(a.get('end'))}];for(const s of list){const p=sessionProblem(date,s.start,s.end);if(!s.title||p)throw Error(p||'교시 이름을 입력하세요.');}if(new Set(list.map(s=>s.title+'|'+s.start)).size!==list.length)throw Error('같은 교시가 두 번 입력됐어요.');for(const s of list){if(state.sessions.some(x=>x.id!==k&&!x.archived&&x.date===date&&x.title===s.title&&x.start===s.start))throw Error('이미 같은 이름과 시작 시간의 교시가 있어요.');}for(const s of list)await store.save('sessions',{...s,id:k||id(),date,kind,archived:a.has('archived')});state.date=date;dialog.close();await reload();say('교시를 저장했어요.');}
  if(f.id==='record-form'){const {s,r,nextRoom}=editing;await commitRecord(f);render();recordForm(s.id,goNext&&nextRoom?nextRoom.id:r.id);dialog.scrollTop=0;say('점검 기록을 저장했어요.');}
- if(f.id==='ai-settings'){if(demo)throw Error('데모에서는 API 키를 보관하지 않아요.');const p=a.get('provider'),m=String(a.get('model')).trim(),key=String(a.get('key')).trim();if(!/^[a-zA-Z0-9._:-]{2,60}$/.test(m))throw Error('유효한 모델 ID를 입력하세요.');state.provider=p;state.model[p]=m;if(key&&key!==state.key){clearAIKey();state.key=key;}render();say('이 탭에만 적용했어요.');}
+ if(f.id==='ai-settings'){
+  if(demo)throw Error('데모에서는 API 키를 보관하지 않아요.');
+  const provider=String(a.get('provider')),model=String(a.get('model')).trim(),key=String(a.get('key')).trim()||state.key;
+  if(!/^[a-zA-Z0-9._:-]{2,60}$/.test(model))throw Error('유효한 모델 ID를 입력하세요.');
+  const result=await applyAI({provider,key,model,remember:a.has('remember')});
+  if(result){render();say(result);}
+ }
  });
 });
 async function start(){
  if(demo){store=demoStore();user=store.user;allowed=true;try{if(!(await store.list('rooms')).length&&!(await store.list('sessions')).length){const r={id:id(),name:'예시 1고사실',ssids:['SCHOOL-EXAM'],ssidsByBand:{},archived:false};const s={id:id(),date:state.date,title:'1교시',start:'09:00',end:'09:50',kind:'test',archived:false};await store.save('rooms',r);await store.save('sessions',s);}await reload();}catch(e){error=message(e);render();}return;}
  if(!firebaseConfig){render();return;}
- try{store=await cloudStore(firebaseConfig,functionsRegion);store.onUser(async(u,ok,err)=>{user=u;allowed=ok;error=err?'권한을 확인하지 못했어요: '+message(err):'';if(ok){try{await reload();}catch(e){error=message(e);render();}}else{clearAIKey();state.rooms=[];state.sessions=[];state.checks=[];state.assignments=[];importPreview=null;if(dialog.open)dialog.close();render();}});}catch(e){error='Firebase 연결 실패: '+message(e);render();}
+ try{store=await cloudStore(firebaseConfig,functionsRegion);store.onUser(async(u,ok,err)=>{user=u;allowed=ok;error=err?'권한을 확인하지 못했어요: '+message(err):'';if(ok){try{if(activeUid!==u.uid)await restoreAI(u.uid);if(user?.uid===u.uid&&allowed)await reload();}catch(e){error=message(e);render();}}else{resetAI();state.rooms=[];state.sessions=[];state.checks=[];state.assignments=[];importPreview=null;if(dialog.open)dialog.close();render();}});}catch(e){error='Firebase 연결 실패: '+message(e);render();}
 }
 start();

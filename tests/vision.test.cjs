@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {buildVision,runVision,reportFrom,normalizeScans,incomingImages}=require('../functions/vision.cjs');
 const scan=(index,band,state='observed',readings=[])=>({index,band,state,readings});
 const first={ssid:'School_EX…',channel:6,dbm:-61,truncated:true};
-const report={level:'normal',summary:'근거가 제한적이에요.',findings:['한 대역에서만 관측됐어요.'],comparison:'비교 기록 없음.',actions:['같은 자리에서 재측정하세요.'],limitations:'연결 상태는 별도 확인.',scans:[scan(1,'6','empty'),scan(2,'24','observed',[first])]};
+const report={level:'normal',summary:'근거가 제한적이에요.',findings:['한 대역에서만 관측됐어요.'],deviceHints:['Samsung StickVacuum — 청소기 연결 설정용일 가능성.'],comparison:'비교 기록 없음.',actions:['같은 자리에서 재측정하세요.'],limitations:'연결 상태는 별도 확인.',scans:[scan(1,'6','empty'),scan(2,'24','observed',[first])]};
 const args={provider:'anthropic',model:'claude-sonnet-5-5',apiKey:'mock-key-only',images:['test','test'],expectedBands:['6','24']};
 test('Sonnet schema response returns structured readings and a human report',async()=>{
  const out=await runVision(args,async(url,opt)=>{
@@ -14,6 +14,8 @@ test('Sonnet schema response returns structured readings and a human report',asy
  });
  assert.deepEqual(out.readings,{'6':[],'24':[first]});
  assert.ok(out.text.includes('[권장 조치]'));
+ assert.ok(out.text.includes('[SSID로 추정되는 기기]'));
+ assert.ok(out.text.includes('청소기 연결 설정용일 가능성'));
  assert.ok(!out.text.includes('{"level"'));
 });
 test('Never return raw or cut off Claude/OpenAI output as a report',async()=>{
