@@ -47,7 +47,7 @@ with sync_playwright() as p:
   page.get_by_role("button",name="AI 설정 적용").click()
   page.get_by_role("button",name="점검표").click()
   page.get_by_role("button",name="테스트실",exact=False).click()
-  d=page.locator("dialog")
+  d=page.locator("#dialog")
   expect(d.locator(".analysis-summary")).to_have_text("이전 화면 요약")
   expect(d.get_by_text("이전 분석이 중간에",exact=False)).to_be_visible()
   assert '{"level"' not in d.locator(".analysis-report").inner_text()

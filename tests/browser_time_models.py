@@ -12,7 +12,7 @@ with sync_playwright() as p:
         page.goto(base+"?demo=1")
         page.get_by_role("button",name="날짜·교시").click()
         page.get_by_role("button",name="교시 추가",exact=True).click()
-        d=page.locator("dialog")
+        d=page.locator("#dialog")
         d.locator("[name=title]").fill("실제 시간 입력 확인")
         minutes=d.get_by_role("combobox",name="시작 분")
         assert minutes.locator("option").all_text_contents()==["분"]+[f"{i:02}" for i in range(0,60,5)]

@@ -36,7 +36,7 @@ with sync_playwright() as p:
  page.locator("[name=ch24]").fill("1")
  page.get_by_role("button",name="기록 저장").click()
  expect(page.locator("#record-save-status")).to_have_text("점검 기록을 저장했어요.")
- page.locator("dialog").get_by_role("button",name="닫기",exact=True).last.click()
+ page.locator("#dialog").get_by_role("button",name="닫기",exact=True).last.click()
  page.locator(".group").filter(has_text="2교시").get_by_role("button",name="3고사실",exact=False).click()
  for k in ("24","5","6"):
   page.locator("[name=file"+k+"]").set_input_files({"name":"scan-"+k+".png","mimeType":"image/png","buffer":buf})
@@ -52,13 +52,13 @@ with sync_playwright() as p:
  assert page.get_by_role("button",name="저장된 기록 AI 분석").is_disabled()
  top=page.evaluate("document.querySelector('.nav').getBoundingClientRect().top")
  assert top>=760,top
- page.locator("dialog").evaluate("(el)=>el.scrollTop=0")
+ page.locator("#dialog").evaluate("(el)=>el.scrollTop=0")
  page.get_by_role("button",name="6 GHz ✓", exact=True).click()
  page.wait_for_timeout(320)
- assert page.locator("dialog").evaluate("(el)=>el.scrollTop")>0
+ assert page.locator("#dialog").evaluate("(el)=>el.scrollTop")>0
  page.get_by_role("button",name="저장 후 다음 실").click()
  expect(page.locator("dialog h2")).to_have_text("예시 1고사실 · 2교시")
- page.locator("dialog").get_by_role("button",name="닫기",exact=True).last.click()
+ page.locator("#dialog").get_by_role("button",name="닫기",exact=True).last.click()
  page.get_by_label("확인 필요만").check()
  assert page.locator(".tile").count()==1
  page.get_by_label("확인 필요만").uncheck()
@@ -72,7 +72,7 @@ with sync_playwright() as p:
  expect(page.locator(".shot img")).to_have_count(3)
  assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  page.screenshot(path="/tmp/wifi-mobile-record.png")
- page.locator("dialog").get_by_role("button",name="닫기",exact=True).last.click()
+ page.locator("#dialog").get_by_role("button",name="닫기",exact=True).last.click()
  page.set_viewport_size({"width":800,"height":1280})
  page.evaluate("window.scrollTo(0,0)")
  page.screenshot(path="/tmp/wifi-tablet.png",full_page=True)
@@ -82,7 +82,7 @@ with sync_playwright() as p:
  assert max(y)-min(y)<4,y
  assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  page.screenshot(path="/tmp/wifi-tablet-record.png")
- page.locator("dialog").get_by_role("button",name="닫기",exact=True).last.click()
+ page.locator("#dialog").get_by_role("button",name="닫기",exact=True).last.click()
  page.set_viewport_size({"width":1360,"height":920})
  page.evaluate("window.scrollTo(0,0)")
  page.screenshot(path="/tmp/wifi-dashboard.png",full_page=True)

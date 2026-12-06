@@ -29,7 +29,7 @@ with sync_playwright() as p:
   cell=page.locator(".tile").filter(has_text="실습수학")
   expect(cell).to_contain_text("정감독 박예시")
   cell.click()
-  dialog=page.locator("dialog")
+  dialog=page.locator("#dialog")
   expect(dialog.get_by_label("시험 과목")).to_have_value("실습수학")
   dialog.get_by_label("부감독",exact=True).fill("변경예시")
   dialog.get_by_role("button",name="시험 정보만 저장").click()

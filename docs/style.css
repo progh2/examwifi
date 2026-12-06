@@ -81,3 +81,15 @@
 .record-save-status[data-kind=success]{border-color:#a6d0b5;background:#edfaef;color:#235133}
 
 .representative{font-size:.87rem;margin:.25rem 0;overflow-wrap:anywhere}
+
+.photo-open{background:transparent;border:0;padding:0;display:flex;align-items:center;justify-content:center;width:100%;height:100%;cursor:zoom-in;min-width:0}
+.photo-open img{display:block;object-fit:contain;max-height:100%;max-width:100%}
+#photo-viewer{padding:0;width:min(1100px,calc(100vw - 18px));max-width:none;max-height:calc(100dvh - 18px);overflow:hidden;background:#142130;color:#f9fcff}
+#photo-viewer::backdrop{background:#061322c4}
+.photo-toolbar{display:flex;align-items:center;gap:6px;padding:9px 10px;background:#183149;flex-wrap:wrap}
+.photo-toolbar strong{flex:1;min-width:100px}
+.photo-stage{overflow:auto;max-height:calc(100dvh - 85px);overscroll-behavior:contain;text-align:center}
+.photo-stage img{display:block;max-width:100%;max-height:calc(100dvh - 85px);width:auto;height:auto;margin:auto;object-fit:contain}
+.photo-stage img[hidden],#photo-error[hidden]{display:none}
+.photo-full .photo-stage img{max-width:none;max-height:none;margin:0 auto}
+#photo-error{padding:12px}
