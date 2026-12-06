@@ -26,7 +26,7 @@ with sync_playwright() as p:
         d.get_by_role("button",name="저장").click()
         record=page.locator(".item").filter(has_text="실제 시간 입력 확인")
         expect(record).to_contain_text("09:13–10:17",use_inner_text=True)
-        record.get_by_role("button").click()
+        record.get_by_role("button",name="수정",exact=True).click()
         expect(end).to_have_value("10:17")
         start.fill("23:38")
         expect(end).to_have_value("")
