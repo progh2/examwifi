@@ -10,7 +10,11 @@ with sync_playwright() as p:
   page=b.new_page(viewport={"width":width,"height":850},has_touch=True)
   errors=[]
   page.on("pageerror",lambda err:errors.append(str(err)))
-  page.on("dialog",lambda d:d.accept())
+  prompts=[]
+  def accept_dialog(d):
+   prompts.append(d.type)
+   d.accept()
+  page.on("dialog",accept_dialog)
   page.route("**/store.mjs?*",lambda route:route.fulfill(content_type="text/javascript",body=r"""
   export const demoStore=()=>null;
   export async function cloudStore(){
@@ -19,7 +23,7 @@ with sync_playwright() as p:
    const nextRoom={...room,id:'55555555-5555-4555-8555-555555555555',name:'후속실'};
    const slot={id:'22222222-2222-4222-8222-222222222222',date:day,title:'2교시',kind:'exam',start:'10:00',end:'10:50'};
    const path='old-photo', images=new Map([[path,new Blob(['fake'],{type:'image/jpeg'})]]);
-   let failOnce=true,uploadCount=0,scans=0;
+   const fileNames=new Map();let failOnce=true,uploadCount=0,scans=0,analyses=0;
    const id=slot.id+'_'+room.id, empty={path:'',visibility:'unknown',ssid:'',channel:null,dbm:null};
    const old={level:'insufficient',model:'mock-sonnet',summary:'포맷 확인',text:'{"level":"insufficient","summary":"이전 화면 요약","text":"[2.4 GHz] 내용을 읽었어요.\\n[5 GHz] 중간까지'};
    let rows=[{id,roomId:room.id,sessionId:slot.id,bands:{24:{...empty,path},5:empty,6:empty},notes:'',ai:old,rev:1}];
@@ -35,18 +39,20 @@ with sync_playwright() as p:
         if(failOnce){failOnce=false;throw Object.assign(Error('mock transport'),{code:'unavailable'});}
         if(uploadCount!==3)throw Error('Expected to reuse all three uploaded images');
         rows=[row];}},
-    get:async path=>images.get(path),upload:async(path,img)=>{uploadCount++;images.set(path,img);},remove:async path=>images.delete(path),
+    get:async path=>images.get(path),getPhotoName:async path=>fileNames.get(path),upload:async(path,img,name)=>{if(!name?.endsWith(".png"))throw Error("Missing original name");uploadCount++;fileNames.set(path,name);images.set(path,img);},remove:async path=>images.delete(path),
     scanBatch:async args=>{
      if(++scans!==1)throw Error('Do not rerun OCR when retrying a saved draft');
      if(args.images.length!==3||args.images.some(x=>!x.startsWith('/9j/')))throw Error('bad upload payload');
      return {scans:[{index:1,band:'6',state:'empty',readings:[]},{index:2,band:'24',state:'observed',readings:[read,{ssid:'Another AP',channel:11,dbm:-77,truncated:false}]},{index:3,band:'5',state:'empty',readings:[]}]};
     },
     analyze:async args=>{
+     if(++analyses===1)throw Error("요청이 많아요. 잠시 기다렸다가 다시 시도해 주세요.");
      if(args.structuredVersion!==2)throw Error('missing format version');
      return {level:'attention',summary:'5 GHz 관측 0건',text:'[대역별 판독]\n- 5 GHz에 표시된 네트워크 없음.\n\n[권장 조치]\n- 위치를 바꿔 재측정.',readings:{24:[read,{ssid:'예시-새 관측',channel:6,dbm:-65,truncated:false}],5:[],6:[]}};
     }
    };
   }"""))
+  page.set_default_timeout(10000)
   page.goto(base)
   page.get_by_role("button",name="설정",exact=True).click()
   page.locator("[name=key]").fill("fake-key-for-mock-data")
@@ -75,6 +81,22 @@ with sync_playwright() as p:
   page.get_by_role('button',name='점검표').click()
   page.locator(".group").filter(has=page.get_by_role("heading",name="2교시",exact=True)).get_by_role("button",name="테스트실",exact=False).click()
   expect(d.locator('#batch-items img')).to_have_count(3)
+  d.locator('.close').click()
+  page.get_by_role('button',name='설정',exact=True).click()
+  page.get_by_label('API 사용 잠그기').check()
+  expect(page.get_by_role('button',name='모델 불러오기')).to_be_disabled()
+  expect(page.locator('[name=key]')).to_have_attribute('placeholder','현재 탭에 키 있음 · 바꿀 때만 입력')
+  page.get_by_role('button',name='점검표').click()
+  exam_group=page.locator('.group').filter(has=page.get_by_role('heading',name='2교시',exact=True))
+  exam_group.get_by_role('button',name='테스트실',exact=False).click()
+  d.get_by_role('button',name='AI 판독 · 배치 · 저장').click()
+  expect(d.locator('#record-save-status')).to_contain_text('API 사용 잠그기를 해제')
+  d.locator('.close').click()
+  page.get_by_role('button',name='설정',exact=True).click()
+  page.get_by_label('API 사용 잠그기').uncheck()
+  expect(page.get_by_role('button',name='모델 불러오기')).to_be_enabled()
+  page.get_by_role('button',name='점검표').click()
+  exam_group.get_by_role('button',name='테스트실',exact=False).click()
   d.get_by_role('button',name='AI 판독 · 배치 · 저장').click()
   expect(d.locator('#record-save-status')).to_contain_text('점검 기록 저장 실패')
   expect(d.locator('.shot img')).to_have_count(3)
@@ -84,10 +106,20 @@ with sync_playwright() as p:
   expect(d.locator('#record-save-status')).to_have_text('사진 배치와 기록 저장을 마쳤어요.')
   expect(d.locator('.shot img')).to_have_count(3)
   expect(d.locator('#batch-items img')).to_have_count(0)
+  expect(d.locator('#band-24 .photo-filename')).to_have_text('out-of-order2.png')
+  shot=d.locator('#band-24 .shot')
+  expect(shot).to_have_css('overflow-y','auto')
+  expect(shot).to_have_class('shot with-photo')
+  shot.evaluate("el=>{el.scrollTop=100}")
+  assert shot.evaluate("el=>el.scrollTop>0 && el.querySelector('img').offsetWidth === el.clientWidth")
   expect(d.locator('#band-24 .ai-readings li')).to_have_count(2)
   expect(d.locator('[name="ssid24"]')).to_have_value('LAB-EX…')
   expect(d.locator('.analysis-summary')).to_have_text('이전 화면 요약')
   expect(d.locator('.analysis-report').get_by_text('재분석 필요')).to_be_visible()
+  prompts_before=len(prompts)
+  d.get_by_role('button',name='저장된 기록 AI 분석').click()
+  expect(d.locator('#record-save-status')).to_contain_text('examwifi 앱의 사용 한도')
+  assert len(prompts)==prompts_before
   d.get_by_role('button',name='저장된 기록 AI 분석').click()
   expect(d.locator('.analysis-summary')).to_have_text('5 GHz 관측 0건')
   expect(d.get_by_role('heading',name='권장 조치')).to_be_visible()

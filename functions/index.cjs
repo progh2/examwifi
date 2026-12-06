@@ -49,7 +49,6 @@ exports.scanWifiBatch=onCall({region:'asia-northeast3',timeoutSeconds:120,maxIns
  await guard(req);
  const options=visionArgs(req.data),images=incomingImages(req.data?.images);
  if(!images)fail('invalid-argument','최대 2MB JPEG 1~3장이 필요해요.');
- await limit(req.auth.uid);
  try{return await runVision({...options,images,batch:true});}catch(err){showVisionError(err);}
 });
 function summarize(row){
@@ -66,7 +65,6 @@ exports.analyzeWifi=onCall({region:'asia-northeast3',timeoutSeconds:120,maxInsta
  if(slot.deletedAt)fail('failed-precondition','휴지통에 있는 교시는 복원한 뒤 분석해 주세요.');
  const paths=Object.entries(bandNames).flatMap(([k,label])=>found.bands?.[k]?.path?[[k,label,found.bands[k].path]]:[]);
  if(!paths.length)fail('failed-precondition','스크린샷을 한 장 이상 저장해 주세요.');
- await limit(req.auth.uid);
  const images=[];
  for(const [k,label,path] of paths){
    if(!new RegExp('^checks/'+checkId+'/'+k+'/[a-f0-9-]{36}\\.jpg$').test(path))fail('failed-precondition','기록의 이미지 경로가 유효하지 않아요.');

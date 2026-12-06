@@ -35,7 +35,7 @@ export function demoStore() {
  return {demo:true,user:{email:'이 기기에서만 저장'},
  list:async c=>await local(c)||[],save:async(c,row,expect)=>{const all=await local(c)||[],old=all.find(a=>a.id===row.id);if(expect!==undefined&&(old?.rev??0)!==expect)throw Error('다른 탭에서 수정됐어요. 다시 열어 주세요.');await local(c,[...all.filter(a=>a.id!==row.id),row],true);},
  applyPlan:demoApply,
- get:local,upload:(path,file)=>local(path,file,true),remove:path=>local(path,undefined,true),logout:async()=>{},};
+ get:local,getPhotoName:path=>local('photo-name:'+path),upload:async(path,file,originalName)=>{await local(path,file,true);await local('photo-name:'+path,originalName,true);},remove:async path=>{await local(path,undefined,true);await local('photo-name:'+path,undefined,true);},logout:async()=>{},};
 }
 export async function cloudStore(config,region) {
  const cdn='https://www.gstatic.com/firebasejs/11.10.0/';
@@ -70,7 +70,8 @@ export async function cloudStore(config,region) {
    return f.runTransaction(db,async tx=>{const snap=await tx.get(ref);if((snap.data()?.rev??0)!==expect)throw Object.assign(Error('다른 사람이 먼저 저장했어요. 화면을 다시 열어 주세요.'),{code:'revision-conflict'});tx.set(ref,value);});
  },
  getCheck:async id=>fromDoc('checks',await f.getDocFromServer(f.doc(db,'checks',id))),
- upload:(path,file)=>s.uploadBytes(s.ref(bucket,path),file,{contentType:file.type,cacheControl:'private,no-store'}),
+ upload:(path,file,originalName)=>s.uploadBytes(s.ref(bucket,path),file,{contentType:file.type,cacheControl:'private,no-store',...(originalName?{customMetadata:{originalName}}:{})}),
+ getPhotoName:async path=>(await s.getMetadata(s.ref(bucket,path))).customMetadata?.originalName,
  get:path=>s.getBlob(s.ref(bucket,path),4*1024*1024),
  remove:path=>s.deleteObject(s.ref(bucket,path)),
  listModels:async args=>(await g.httpsCallable(fn,'listWifiModels',{timeout:28000})(args)).data,

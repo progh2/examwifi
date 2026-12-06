@@ -5,17 +5,17 @@ import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-pl
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
 import {createPhotoCache} from './photo-cache.mjs?v=20261206i';
 import {NO_EXAM,isNoExam,examSubject,classroomTone} from './exam-status.mjs?v=20261206l';
-import {cloudStore,demoStore} from './store.mjs?v=20261206o';
+import {cloudStore,demoStore} from './store.mjs?v=20261207b';
 import {orderedRooms,parseRoute,roomKey,routeRank} from './room-order.mjs?v=20261206m';
 import {comparisonReferences,withComparisons} from './comparison.mjs?v=20261206o';
 import {loadDrafts,putDraft,removeDraft} from './photo-drafts.mjs?v=20261206o';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const viewer=document.querySelector('#photo-viewer'),viewerImg=document.querySelector('#photo-image'),viewerTitle=document.querySelector('#photo-title'),viewerZoom=document.querySelector('#photo-zoom'),viewerError=document.querySelector('#photo-error');
-const photoCache=createPhotoCache(),previewUrls=new Map();
+const photoCache=createPhotoCache(),previewUrls=new Map(),photoNames=new Map();
 const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false,trashOpen:false,roomOrder:'class',route:[]};
 let store,user,allowed=false,busy=false,error='',toastTimer,editing,importPreview,activeUid='',keySlots={},urls=[];
 const demo=new URLSearchParams(location.search).get('demo')==='1';
-let drafts=new Map();
+let drafts=new Map(), transientApiLocks=new Map();
 const draftOwner=()=>demo?'demo':user?.uid??'';
 const say=(msg)=>{toast.textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.textContent='',3600);};
 const message=(err)=>err?.message||String(err);
@@ -264,14 +264,41 @@ async function forgetAI(){
   say('이 제공사의 키를 지웠어요.');
  });
 }
+const lockKey=uid=>'examwifi-api-lock-v1:'+uid;
+function isApiLocked(){
+ const uid=user?.uid;if(!uid)return false;
+ if(transientApiLocks.has(uid))return transientApiLocks.get(uid);
+ try{return localStorage.getItem(lockKey(uid))==='1';}catch{return false;}
+}
+function syncApiLock(){
+ const locked=isApiLocked(),input=document.querySelector('#api-lock-toggle');
+ if(input)input.checked=locked;
+ const status=document.querySelector('[data-api-lock-status]');
+ if(status)status.textContent=locked?'잠김 · 외부 API 호출 안 함':'켜짐 · 외부 API 호출 가능';
+ const models=document.querySelector('[data-action="list-models"]');
+ if(models)models.disabled=demo||!aiEnabled||locked;
+}
+function setApiLock(locked){
+ const uid=user?.uid;if(!uid||demo||!aiEnabled)return;
+ try{localStorage.setItem(lockKey(uid),locked?'1':'0');transientApiLocks.delete(uid);}
+ catch{transientApiLocks.set(uid,locked);}
+ syncApiLock();say(locked?'API 사용을 잠갔어요. 키와 모델은 그대로예요.':'API 사용을 다시 켰어요.');
+}
+const lockedNotice='설정 → API 사용 잠그기를 해제한 뒤 다시 시도해 주세요.';
+window.addEventListener('storage',ev=>{if(user?.uid&&ev.key===lockKey(user.uid))syncApiLock();});
 function settings(){
  const disabled=demo||!aiEnabled?' disabled':'';
- return importSection()+'<section class="card settings stack"><h2>AI 분석 설정</h2><div class="banner">'+(demo?'데모는 외부 AI를 호출하지 않아요.':aiEnabled?'기본은 이 탭에서만 사용합니다. 원하면 같은 브라우저에서 Google 계정별로 키와 모델을 기억할 수 있어요. 분석할 때는 키와 사진이 선택한 AI 제공사로 전송됩니다.':'배포 설정에서 AI 연동이 꺼져 있어요.')+'</div><form class="stack" id="ai-settings"><label>제공사<select name="provider" id="provider">'+option('openai','OpenAI',state.provider)+option('anthropic','Claude (Anthropic)',state.provider)+'</select></label><label>API 키<input name="key" type="password" autocomplete="off" placeholder="'+(state.key?(state.remember?'이 브라우저에 저장됨 · 바꿀 때만 입력':'현재 탭에 키 있음 · 바꿀 때만 입력'):'API 키 입력')+'" maxlength="300"'+disabled+'></label><label class="checkbox"><input name="remember" type="checkbox" '+(state.remember?'checked':'')+disabled+'> 이 브라우저에서 키와 모델 기억</label><small>Firebase나 다른 기기에 저장·동기화하지 않아요. 공유 브라우저이거나 같은 GitHub Pages 도메인의 다른 사이트를 신뢰할 수 없다면 저장하지 마세요.</small><div class="row"><button type="button" data-action="list-models"'+disabled+'>모델 불러오기</button><button type="button" data-action="clear-key"'+disabled+'>이 제공사의 키 지우기</button></div>'+
+ return importSection()+'<section class="card settings stack"><h2>AI 분석 설정</h2><div class="banner">'+(demo?'데모는 외부 AI를 호출하지 않아요.':aiEnabled?'기본은 이 탭에서만 사용합니다. 원하면 같은 브라우저에서 Google 계정별로 키와 모델을 기억할 수 있어요. 분석할 때는 키와 사진이 선택한 AI 제공사로 전송됩니다.':'배포 설정에서 AI 연동이 꺼져 있어요.')+'</div>'+
+  (demo||!aiEnabled?'':'<div class="api-lock-box"><label class="checkbox"><input type="checkbox" id="api-lock-toggle" '+(isApiLocked()?'checked':'')+'> API 사용 잠그기</label>'+
+   '<small data-api-lock-status role="status">'+(isApiLocked()?'잠김 · 외부 API 호출 안 함':'켜짐 · 외부 API 호출 가능')+'</small>'+
+   '<small>이 브라우저에서 사진 판독, 기록 분석, 모델 조회를 차단해요. 키와 모델은 지우지 않아요.</small></div>')+
+  '<form class="stack" id="ai-settings"><label>제공사<select name="provider" id="provider">'+option('openai','OpenAI',state.provider)+option('anthropic','Claude (Anthropic)',state.provider)+'</select></label><label>API 키<input name="key" type="password" autocomplete="off" placeholder="'+(state.key?(state.remember?'이 브라우저에 저장됨 · 바꿀 때만 입력':'현재 탭에 키 있음 · 바꿀 때만 입력'):'API 키 입력')+'" maxlength="300"'+disabled+'></label><label class="checkbox"><input name="remember" type="checkbox" '+(state.remember?'checked':'')+disabled+'> 이 브라우저에서 키와 모델 기억</label><small>Firebase나 다른 기기에 저장·동기화하지 않아요. 공유 브라우저이거나 같은 GitHub Pages 도메인의 다른 사이트를 신뢰할 수 없다면 저장하지 마세요.</small><div class="row"><button type="button" data-action="list-models"'+(isApiLocked()?' disabled':disabled)+'>모델 불러오기</button><button type="button" data-action="clear-key"'+disabled+'>이 제공사의 키 지우기</button></div>'+
   (state.models.length?'<label>이미지 분석 모델<select name="modelList">'+option('','모델 선택',state.model[state.provider])+map(state.models,m=>option(m.id,m.label,state.model[state.provider]))+'</select></label>':'')+
   '<p class="muted model-status" role="status">'+e(state.modelStatus||'키를 입력하고 모델 불러오기를 누르세요.')+'</p><label>모델 ID (직접 입력 가능)<input name="model" required maxlength="60" value="'+e(state.model[state.provider])+'"'+disabled+'></label><div class="row"><button class="primary"'+disabled+'>AI 설정 적용</button></div></form><p class="muted">ChatGPT Plus 구독과 API 과금은 별개예요. 업체 전송이 허용된 자료만 사용하고, 학생 정보나 외부 SSID가 찍혔다면 먼저 가려 주세요.</p></section>';
 }
 async function loadModels(button){
  if(demo||!aiEnabled)return;
+ if(isApiLocked()){say(lockedNotice);return;}
  const f=button.form, provider=state.provider, key=f.elements.key.value.trim()||state.key;
  if(!key){say('먼저 API 키를 입력해 주세요.');f.elements.key.focus();return;}
  const status=f.querySelector('.model-status');status.textContent='모델을 불러오는 중…';
@@ -346,10 +373,10 @@ function batchPanel(){
  (demo||!aiEnabled?'':'<small>AI 판독 버튼을 누르면 선택한 사진을 '+(state.provider==='openai'?'OpenAI':'Anthropic')+'에 보내고, 대역이 모두 확인되면 공식 기록에 저장해요.</small>')+'</section>';
 }
 function expectedFor(room,k){return room.ssidsByBand?.[k]?.length?room.ssidsByBand[k]:(room.ssids??[]);}
-function assignPreview(k,blob){
+function assignPreview(k,blob,name=blob?.name){
  const box=body.querySelector('#band-'+k);
  if(!box)return;
- editing.picked.add(k);preview(blob,k);
+ editing.picked.add(k);preview(blob,k,null,name);
  const tag=box.querySelector('.section-title .badge');tag.textContent='저장 대기';tag.classList.remove('ok');
  const rm=box.querySelector('[name="remove'+k+'"]');if(rm)rm.checked=false;
 }
@@ -411,6 +438,7 @@ async function finishBatch(useAI){
  const tag=editing,batch=tag?.batch;
  if(!batch?.length)return;
  if(useAI&&(!aiEnabled||demo))return;
+ if(useAI&&isApiLocked()){saveStatus(lockedNotice,'error',true);say(lockedNotice);return;}
  if(useAI&&!state.key){say('AI 설정에서 API 키를 입력하거나 대역을 직접 지정해 주세요.');return;}
  const provider=state.provider,form=body.querySelector('#record-form');
  if(!form.reportValidity())return;
@@ -421,7 +449,9 @@ async function finishBatch(useAI){
   try{
    if(useAI&&!tag.batchReady&&!batch.every(x=>Object.hasOwn(bandLabels,x.band))){
     updateBatchUI('선택 탭과 측정값을 읽고 있어요…');
-    const reply=await store.scanBatch({images:await Promise.all(batch.map(x=>asBase64(x.blob))),provider,apiKey:state.key,model:state.model[provider]});
+    const images=await Promise.all(batch.map(x=>asBase64(x.blob)));
+    if(isApiLocked())throw Error(lockedNotice);
+    const reply=await store.scanBatch({images,provider,apiKey:state.key,model:state.model[provider]});
     if(!finish())return;
     const scans=Array.isArray(reply?.scans)?reply.scans:[],assigned=bandAssignments(scans,batch.length);
     for(let i=0;i<batch.length;i++){
@@ -455,9 +485,9 @@ async function finishBatch(useAI){
   }catch(err){
    if(finish()){
     updateBatchUI('임시 사진은 남아 있어요. 다시 시도해 주세요.');
-    saveStatus(message(err),'error',true);
+    saveStatus(aiFailure(err),'error',true);
    }
-   throw err;
+   throw Error(aiFailure(err));
   }finally{fileInput.disabled=false;}
  });
 }
@@ -476,14 +506,20 @@ function updateReadingsUI(k,items){
 }
 function stageBatch(tag,form){
  for(const x of tag.batch){
-  const k=x.band;tag.batchFiles.set(k,x.blob);
-  form.elements['file'+k].value='';assignPreview(k,x.blob);
+  const k=x.band;tag.batchFiles.set(k,{blob:x.blob,name:x.name});
+  form.elements['file'+k].value='';assignPreview(k,x.blob,x.name);
   const readings=x.scan?.band===k&&x.scan?.state!=='unclear'?(x.scan?.readings??[]):[];
   tag.readings.set(k,readings);
   if(!form.elements['ssid'+k].value&&!form.elements['ch'+k].value&&!form.elements['db'+k].value)setPrimary(k,automaticReading(readings,expectedFor(tag.r,k)));
   updateReadingsUI(k,readings);
  }
  tag.batchReady=true;tag.dirty=true;
+}
+function aiFailure(err){
+ const detail=message(err);
+ if(detail.includes('요청이 많아요'))return 'examwifi 앱의 사용 한도예요 (사진 판독과 기록 분석 합산, 계정당 분당 3회·하루 50회). 분당 한도라면 1분 뒤 다시 시도해 주세요.';
+ if(detail.includes('AI 서비스의 한도 또는 결제 상태'))return (state.provider==='openai'?'OpenAI':'Claude (Anthropic)')+' API가 한도 또는 결제 상태로 요청을 거절했어요. 제공사 콘솔을 확인해 주세요.';
+ return detail;
 }
 function saveStatus(text,kind='progress',focus=false){
  const box=body.querySelector('#record-save-status');
@@ -513,7 +549,7 @@ function recordForm(sid,rid){
  resetUrls();show(frame(r.name+' · '+s.title,'<p class="muted">'+e(s.date)+' '+e(s.start)+'–'+e(s.end)+(old?' · 기본 경고의 비교 기록: '+e(old.date)+' '+e(old.title):'')+'</p>'+
  '<form id="record-form" class="stack">'+examEditor(assignment)+batchPanel()+'<div class="band-jumps" aria-label="대역 바로가기">'+map(bands,([k,l])=>'<button type="button" data-action="band-jump" data-key="'+k+'">'+l+(row?.bands?.[k]?.path?' ✓':'')+'</button>')+'</div><div class="three record-bands">'+map(bands,([k,label])=>{
  const b=row?.bands?.[k]??{},ssids=r.ssidsByBand?.[k]?.length?r.ssidsByBand[k]:(r.ssids??[]);
- return '<section class="band" id="band-'+k+'"><div class="section-title"><h3>'+label+'</h3><span class="badge '+(b.path?'ok':'')+'">'+(b.path?'사진 등록됨':'사진 없음')+'</span></div><div class="shot" data-shot="'+k+'">'+(b.path?'사진 불러오는 중…':'WiFi Analyzer 화면')+'</div><label class="upload-control"><span>'+(b.path?'사진 바꾸기':'사진 선택')+'</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label="'+label+' 스크린샷 선택" name="file'+k+'" data-file="'+k+'"></label>'+
+ return '<section class="band" id="band-'+k+'"><div class="section-title"><h3>'+label+'</h3><span class="badge '+(b.path?'ok':'')+'">'+(b.path?'사진 등록됨':'사진 없음')+'</span></div><div class="shot" data-shot="'+k+'">'+(b.path?'사진 불러오는 중…':'WiFi Analyzer 화면')+'</div><p class="photo-filename" data-filename="'+k+'" hidden></p><label class="upload-control"><span>'+(b.path?'사진 바꾸기':'사진 선택')+'</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label="'+label+' 스크린샷 선택" name="file'+k+'" data-file="'+k+'"></label>'+
  (b.path?'<label class="checkbox"><input type="checkbox" name="remove'+k+'"> 기존 사진 제거</label>':'')+
  '<label>관측 상태<select name="vis'+k+'">'+option('unknown','아직 확인 안 함',b.visibility)+option('visible','관측됨',b.visibility)+option('absent','지정 SSID 미검출',b.visibility)+option('not_applicable','해당 대역 미사용',b.visibility)+'</select></label>'+
  '<p class="representative muted" data-representative="'+k+'">'+e(representativeText(b,!!b.readings?.length,!!ssids.length))+'</p><div data-readings="'+k+'">'+readingsMarkup(b.readings)+'</div><details class="measure"><summary>SSID · 채널 · 신호 수정 (선택)</summary><div class="measure-fields"><label>관측 SSID<input name="ssid'+k+'" list="ls'+k+'" maxlength="80" value="'+e(b.ssid)+'" placeholder="'+e(ssids[0]||'선택 입력')+'"><datalist id="ls'+k+'">'+map(ssids,x=>option(x,x))+'</datalist></label>'+
@@ -522,6 +558,7 @@ function recordForm(sid,rid){
  '<div aria-live="polite">'+map(notices,m=>'<div class="notice">⚠ '+e(m)+'</div>')+'</div>'+
  analysisCard(row?.ai)+
  '<small>AI 분석은 같은 시험실의 사전점검과 오늘의 직전 교시를 따로 비교해요. 비교 기록은 SSID 판독값이 저장되어 있어야 해요.</small>'+
+ (demo||!aiEnabled?'':'<small>저장된 기록 AI 분석을 누르면 사진과 측정값을 '+(state.provider==='openai'?'OpenAI':'Claude (Anthropic)')+'로 바로 보내요.</small>')+
  '<small>이미지나 입력값을 변경했다면 먼저 저장하세요. 미검출은 측정 기기와 위치에 따라 달라질 수 있어요.</small><div id="record-save-status" class="record-save-status" role="status" aria-live="polite" tabindex="-1" hidden></div><div class="dialog-actions record-actions"><button type="button" data-action="close">닫기</button><button class="primary" value="stay">기록 저장</button>'+(nextRoom?'<button value="next" title="'+e(nextRoom.name)+'">저장 후 다음 실</button>':'')+'<button type="button" data-action="analyze" '+(demo||!aiEnabled||!row?.bands||!Object.values(row.bands).some(x=>x.path)?'disabled':'')+'>저장된 기록 AI 분석</button></div></form>'));
  editing={s,r,row,prev,nextRoom,assignment,saving:false,dirty:false,picked:new Set(),batch:[],batchReady:false,batchFiles:new Map(),readings:new Map(),uploaded:new Map()};mountDraft(editing,drafts.get(cellId(s.id,r.id)));updateBatchUI();for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
 }
@@ -545,6 +582,14 @@ async function photo(path,k,tag){
   const blob=await photoCache.get(path,()=>store.get(path));
   if(editing!==tag||tag.picked?.has(k)||!allowed)return;
   preview(blob,k,path);
+  if(!photoNames.has(path)){
+   const pending=Promise.resolve().then(()=>store.getPhotoName?.(path)).then(safePhotoName);
+   cachePhotoName(path,pending);
+   pending.catch(()=>{if(photoNames.get(path)===pending)photoNames.delete(path);});
+  }
+  const photoUrl=previewUrls.get(k);
+  const name=await photoNames.get(path).catch(()=>null);
+  if(editing===tag&&!tag.picked.has(k)&&allowed&&previewUrls.get(k)===photoUrl)showPhotoName(k,name,null);
  }catch{
   if(editing===tag&&!tag.picked?.has(k)){
    const shot=body.querySelector('[data-shot="'+k+'"]');
@@ -552,17 +597,30 @@ async function photo(path,k,tag){
   }
  }
 }
-function preview(blob,k,path){
+const safePhotoName=name=>typeof name==='string'?name.split(/[/\\]/).at(-1).replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,200):'';
+function cachePhotoName(path,promise){
+ photoNames.set(path,promise);
+ if(photoNames.size>180)photoNames.delete(photoNames.keys().next().value);
+}
+function showPhotoName(k,name,path){
+ const line=body.querySelector('[data-filename="'+k+'"]');if(!line)return;
+ const safe=safePhotoName(name);
+ line.textContent=safe||(path?'파일명 불러오는 중…':name===null?'원본 파일명을 확인하지 못했어요.':'원본 파일명 없음');
+ line.title=safe;line.hidden=false;
+}
+function preview(blob,k,path,name){
  const shot=body.querySelector('[data-shot="'+k+'"]');if(!shot)return;
  const old=previewUrls.get(k);if(old)URL.revokeObjectURL(old);
  const url=URL.createObjectURL(blob);previewUrls.set(k,url);
+ shot.classList.add('with-photo');shot.scrollTop=0;shot.tabIndex=0;shot.setAttribute('aria-label',(bandLabels[k]??'')+' 스크린샷 미리보기 · 세로 스크롤');
+ showPhotoName(k,name,path);
  const label=(bandLabels[k]??'')+' 스크린샷 크게 보기';
  shot.innerHTML='<button type="button" class="photo-open" data-action="open-photo" data-key="'+e(k)+'" aria-label="'+e(label)+'"><img alt="" src="'+e(url)+'"></button>';
  shot.querySelector('img').addEventListener('error',()=>{
   if(previewUrls.get(k)!==url)return;
   if(path)photoCache.remove(path);
   previewUrls.delete(k);URL.revokeObjectURL(url);
-  shot.textContent='사진을 표시하지 못했어요.';
+  shot.classList.remove('with-photo');shot.removeAttribute('tabindex');shot.textContent='사진을 표시하지 못했어요.';
  },{once:true});
 }
 async function processImage(file,max=4*1024*1024){if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('PNG, JPG, WebP 스크린샷을 선택해 주세요.');if(file.size>16*1024*1024)throw Error('원본은 16MB 이하로 올려 주세요.');const img=await createImageBitmap(file);try{const p=Math.min(1,1900/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*p));c.height=Math.max(1,Math.round(img.height*p));const ctx=c.getContext('2d',{alpha:false});ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);let out=await new Promise(res=>c.toBlob(res,'image/jpeg',.92));if(out?.size>=max)out=await new Promise(res=>c.toBlob(res,'image/jpeg',.80));if(!out||out.size>=max)throw Error('사진 최적화에 실패했어요.');return out;}finally{img.close();}}
@@ -571,12 +629,12 @@ async function commitRecord(form){
  if(!tag)return;
  if(tag.batch.length&&!tag.batchReady)throw Error('임시 사진은 위에서 AI 판독하거나 대역을 지정한 뒤 저장해 주세요.');
  const {s,r,row}=tag, f=new FormData(form), check=cellId(s.id,r.id), now=new Date().toISOString(), uid=user?.uid||'demo',clean=[],bs={};
- const inputs=bands.map(([k,label])=>({k,label,file:tag.batchFiles.get(k)??form.elements['file'+k].files?.[0],batch:tag.batchFiles.has(k),remove:f.has('remove'+k)}));
+ const inputs=bands.map(([k,label])=>({k,label,file:tag.batchFiles.get(k)?.blob??form.elements['file'+k].files?.[0],batch:tag.batchFiles.has(k),name:tag.batchFiles.get(k)?.name??form.elements['file'+k].files?.[0]?.name,remove:f.has('remove'+k)}));
  const assignment=examValues(form,tag),changeExam=assignment&&canonical(assignment)!==canonical(tag.assignment);
  const count=inputs.filter(p=>p.file?.size&&!p.remove).length;
  let phase='저장 준비',n=0;
  try{
-  for(const {k,label,file,batch,remove} of inputs){
+  for(const {k,label,file,batch,remove,name} of inputs){
    const old=row?.bands?.[k]??{};let path=old.path??'',visibility=f.get('vis'+k);
    if(file?.size&&!remove){
     phase=label+' 사진 업로드';saveStatus('사진 '+(++n)+'/'+count+' 업로드 중 · '+label);
@@ -584,8 +642,9 @@ async function commitRecord(form){
     if(saved?.file!==file){
      const blob=batch&&file.type==='image/jpeg'&&!(file instanceof File)?file:await processImage(file);
      const newPath='checks/'+check+'/'+k+'/'+id()+'.jpg';
-     await store.upload(newPath,blob);
-     if(allowed&&editing===tag)photoCache.prime(newPath,blob);
+     const originalName=safePhotoName(name);
+     await store.upload(newPath,blob,originalName);
+     if(allowed&&editing===tag){photoCache.prime(newPath,blob);cachePhotoName(newPath,Promise.resolve(originalName));}
      tag.uploaded.set(k,{file,path:newPath});saved=tag.uploaded.get(k);
     }
     if(path&&path!==saved.path)clean.push(path);
@@ -612,7 +671,7 @@ async function commitRecord(form){
   if(changeExam)rememberExam(tag,assignment);
   state.checks=[...state.checks.filter(x=>x.id!==check),data];
   const used=new Set(Object.values(bs).map(b=>b.path));
-  void Promise.allSettled([...new Set(clean)].filter(x=>!used.has(x)).map(p=>{photoCache.remove(p);return store.remove(p);}));
+  void Promise.allSettled([...new Set(clean)].filter(x=>!used.has(x)).map(p=>{photoCache.remove(p);photoNames.delete(p);return store.remove(p);}));
   return data;
  }catch(err){
   // Keep staged files in this dialog. A retry reuses successful uploads; the
@@ -622,15 +681,15 @@ async function commitRecord(form){
 }
 async function analyze(){
  if(!editing||busy||!aiEnabled||demo)return;
+ if(isApiLocked()){saveStatus(lockedNotice,'error',true);say(lockedNotice);return;}
  if(editing.dirty){say('수정한 내용을 먼저 저장해 주세요.');return;}
  if(!state.key){say('AI 설정에서 API 키를 입력해 주세요.');return;}
  const {row,s,r}=editing;if(!row)return;
- if(!confirm('이 시험실의 스크린샷(최대 3장), 기준 SSID, 측정값을 '+(state.provider==='openai'?'OpenAI':'Anthropic')+'에 전송할까요? AI 결과는 참고용입니다.'))return;
- await work(async()=>{const answer=await store.analyze({checkId:row.id,structuredVersion:2,provider:state.provider,model:state.model[state.provider],apiKey:state.key});const {level,summary,text,readings={}}=answer;
+ await work(async()=>{try{saveStatus('저장한 사진을 분석하고 있어요…');const answer=await store.analyze({checkId:row.id,structuredVersion:2,provider:state.provider,model:state.model[state.provider],apiKey:state.key});const {level,summary,text,readings={}}=answer;
  const comparison=comparisonReferences(state.sessions,state.checks,s,r.id);
  const report=withComparisons(text,readings,comparison);
  const bs={...row.bands};for(const [k] of bands)if(Object.hasOwn(readings,k)&&Array.isArray(readings[k]))bs[k]=addReadings(bs[k],readings[k],expectedFor(r,k));
- const data={...row,bands:bs,ai:{level,summary,text:report,at:new Date().toISOString(),provider:state.provider,model:state.model[state.provider]},rev:row.rev+1,updatedAt:new Date().toISOString(),updatedBy:user.uid};await store.save('checks',data,row.rev);state.checks=[...state.checks.filter(x=>x.id!==row.id),data];render();recordForm(s.id,r.id);say('AI 분석과 판독값을 저장했어요.');},'스크린샷을 분석하고 있어요…');
+ const data={...row,bands:bs,ai:{level,summary,text:report,at:new Date().toISOString(),provider:state.provider,model:state.model[state.provider]},rev:row.rev+1,updatedAt:new Date().toISOString(),updatedBy:user.uid};await store.save('checks',data,row.rev);state.checks=[...state.checks.filter(x=>x.id!==row.id),data];render();recordForm(s.id,r.id);say('AI 분석과 판독값을 저장했어요.');}catch(err){const info=aiFailure(err);saveStatus(info,'error',true);throw Error(info);}},'스크린샷을 분석하고 있어요…');
 }
 async function work(fn,label){
  if(busy)return;busy=true;const buttons=[...document.querySelectorAll('button:not(:disabled)')];for(const b of buttons)b.disabled=true;if(label)say(label);
@@ -649,9 +708,9 @@ function exportCsv(){
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'room-order':if(k!=='route'&&k!=='class')break;state.roomOrder=k;saveRoomOrder();render();app.querySelector('[data-action="room-order"][data-key="'+k+'"]')?.focus({preventScroll:true});break;case'edit-route':editRoute();break;case'tab' :importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':finishBatch(true);break;case'apply-batch':finishBatch(false);break;case'drop-batch':dropBatch();break;case'draft-next':if(editing?.draft&&editing.nextRoom){recordForm(editing.s.id,editing.nextRoom.id);dialog.scrollTop=0;}break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
+ switch(b.dataset.action){case'room-order':if(k!=='route'&&k!=='class')break;state.roomOrder=k;saveRoomOrder();render();app.querySelector('[data-action="room-order"][data-key="'+k+'"]')?.focus({preventScroll:true});break;case'edit-route':editRoute();break;case'tab' :importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();photoNames.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':finishBatch(true);break;case'apply-batch':finishBatch(false);break;case'drop-batch':dropBatch();break;case'draft-next':if(editing?.draft&&editing.nextRoom){recordForm(editing.s.id,editing.nextRoom.id);dialog.scrollTop=0;}break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
-document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-')){if(x.name==='exam-no-exam'||x.name==='exam-subject')syncExamEditor(x.form,x.name==='exam-subject');return;}if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const tag=editing,item=tag.batch[Number(x.dataset.batchSlot)];if(item){if(tag.batchReady){say('저장 재시도 중에는 대역을 바꿀 수 없어요. 다른 대역에 넣으려면 다시 열어 주세요.');updateBatchUI();return;}item.band=x.value;}return;}editing.dirty=true;if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
+document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='api-lock-toggle'){setApiLock(x.checked);return;}if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-')){if(x.name==='exam-no-exam'||x.name==='exam-subject')syncExamEditor(x.form,x.name==='exam-subject');return;}if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const tag=editing,item=tag.batch[Number(x.dataset.batchSlot)];if(item){if(tag.batchReady){say('저장 재시도 중에는 대역을 바꿀 수 없어요. 다른 대역에 넣으려면 다시 열어 주세요.');updateBatchUI();return;}item.band=x.value;}return;}editing.dirty=true;if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&x.name!=='batch'&&x.dataset.batchSlot===undefined&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
 document.addEventListener('invalid',ev=>{
  const field=ev.target;if(!field.closest('#record-form'))return;
@@ -684,7 +743,7 @@ document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-fo
 async function start(){
  if(demo){store=demoStore();user=store.user;allowed=true;try{if(!(await store.list('rooms')).length&&!(await store.list('sessions')).length){const r={id:id(),name:'예시 1고사실',ssids:['SCHOOL-EXAM'],ssidsByBand:{},archived:false};const s={id:id(),date:state.date,title:'1교시',start:'09:00',end:'09:50',kind:'test',archived:false};await store.save('rooms',r);await store.save('sessions',s);}await reload();}catch(e){error=message(e);render();}return;}
  if(!firebaseConfig){render();return;}
- try{store=await cloudStore(firebaseConfig,functionsRegion);store.onUser(async(u,ok,err)=>{user=u;allowed=ok;error=err?'권한을 확인하지 못했어요: '+message(err):'';if(ok){try{if(activeUid!==u.uid){photoCache.clear();if(dialog.open)dialog.close();await restoreAI(u.uid);}if(user?.uid===u.uid&&allowed)await reload();}catch(e){error=message(e);render();}}else{photoCache.clear();resetAI();drafts.clear();state.rooms=[];state.sessions=[];state.checks=[];state.assignments=[];importPreview=null;if(dialog.open)dialog.close();render();}});}catch(e){error='Firebase 연결 실패: '+message(e);render();}
+ try{store=await cloudStore(firebaseConfig,functionsRegion);store.onUser(async(u,ok,err)=>{user=u;allowed=ok;error=err?'권한을 확인하지 못했어요: '+message(err):'';if(ok){try{if(activeUid!==u.uid){photoCache.clear();photoNames.clear();if(dialog.open)dialog.close();await restoreAI(u.uid);}if(user?.uid===u.uid&&allowed)await reload();}catch(e){error=message(e);render();}}else{photoCache.clear();photoNames.clear();resetAI();drafts.clear();state.rooms=[];state.sessions=[];state.checks=[];state.assignments=[];importPreview=null;if(dialog.open)dialog.close();render();}});}catch(e){error='Firebase 연결 실패: '+message(e);render();}
 }
 readRoomOrder();
 start();
