@@ -16,7 +16,7 @@ with sync_playwright() as p:
   nav=pg.get_by_role('group',name='날짜 이동')
   status=pg.locator('[data-date-status]')
   sd=pg.locator('#scheduleDay')
-  assert nav.get_by_role('button').all_text_contents()==['오늘','이전','다음']
+  expect(nav.get_by_role('button')).to_have_text(['오늘','이전','다음'])
   expect(sd).to_have_value('2026-12-02')
   nav.get_by_role('button',name='이전').click()
   expect(status).to_have_text('이전에 등록된 날짜가 없어요.')
@@ -31,7 +31,7 @@ with sync_playwright() as p:
   expect(sd).to_have_value('2026-12-13')
   pg.get_by_role('button',name='점검표',exact=True).click()
   day=pg.locator('#day')
-  assert nav.get_by_role('button').all_text_contents()==['오늘','이전','다음']
+  expect(nav.get_by_role('button')).to_have_text(['오늘','이전','다음'])
   expect(day).to_have_value('2026-12-13')
   nav.get_by_role('button',name='다음').click()
   expect(status).to_have_text('다음에 등록된 날짜가 없어요.')
