@@ -6,7 +6,7 @@ export const cellId = (sessionId,roomId) => sessionId+'_'+roomId;
 export const statusLabels = {empty:'미기록',partial:'일부 등록',ok:'기록 완료',attention:'확인 필요'};
 export const compareKey = s => [s.date,s.start || '00:00',s.title].join('|');
 export function previous(rows,sessions,session,roomId) {
-  const by = new Map(sessions.map(s=>[s.id,s]));
+  const by = new Map(sessions.filter(s=>!s.deletedAt).map(s=>[s.id,s]));
   const before = compareKey(session);
   return rows.filter(r=>r.roomId===roomId && by.has(r.sessionId) && compareKey(by.get(r.sessionId))<before && Object.values(r.bands??{}).some(x=>x.path||x.dbm!==null&&x.dbm!==undefined))
     .sort((a,b)=>compareKey(by.get(b.sessionId)).localeCompare(compareKey(by.get(a.sessionId))))[0] || null;

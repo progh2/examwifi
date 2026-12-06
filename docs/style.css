@@ -93,3 +93,9 @@
 .photo-stage img[hidden],#photo-error[hidden]{display:none}
 .photo-full .photo-stage img{max-width:none;max-height:none;margin:0 auto}
 #photo-error{padding:12px}
+
+.period-actions{flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.period-delete{color:#812f2d;border-color:#e3c2bd}
+.schedule-trash{border-top:1px solid #dce6ed;padding-top:13px}
+#period-trash-list{margin-top:8px}
+#period-trash-list[hidden]{display:none}

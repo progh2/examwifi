@@ -19,7 +19,8 @@ service cloud.firestore {
   }
   function sessionOK() {
     let v=request.resource.data;
-    return v.keys().hasOnly(['date','kind','start','end','title','archived'])
+    return v.keys().hasOnly(['date','kind','start','end','title','archived','deletedAt'])
+      && v.get('deletedAt','') is string && v.get('deletedAt','').size()<=40
       && v.date is string && v.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
       && v.kind in ['exam','test'] && v.title is string && v.title.size()>0 && v.title.size()<=70
       && v.start is string && v.start.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
@@ -76,7 +77,12 @@ service cloud.firestore {
     allow list, write: if false;
   }
   match /rooms/{key} { allow read: if staff(); allow create, update: if staff() && roomOK(); }
-  match /sessions/{key} { allow read: if staff(); allow create, update: if staff() && sessionOK(); }
+  match /sessions/{key} {
+    allow read: if staff();
+    allow create: if staff() && sessionOK() && request.resource.data.get('deletedAt','')=='';
+    allow update: if staff() && sessionOK()
+      && (resource.data.get('deletedAt','')=='' || request.resource.data.keys().hasAny(['deletedAt']));
+  }
   match /examAssignments/{key} {
     function assignmentOK() {
       let v=request.resource.data;

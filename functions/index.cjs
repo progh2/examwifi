@@ -63,6 +63,7 @@ exports.analyzeWifi=onCall({region:'asia-northeast3',timeoutSeconds:120,maxInsta
  if(!found||checkId!==found.sessionId+'_'+found.roomId)fail('not-found','먼저 점검 기록을 저장해 주세요.');
  const [roomSnap,slotSnap]=await Promise.all([db.collection('rooms').doc(found.roomId).get(),db.collection('sessions').doc(found.sessionId).get()]);
  const room=roomSnap.data(),slot=slotSnap.data();if(!room||!slot)fail('not-found','시험실 또는 교시가 없어요.');
+ if(slot.deletedAt)fail('failed-precondition','휴지통에 있는 교시는 복원한 뒤 분석해 주세요.');
  const paths=Object.entries(bandNames).flatMap(([k,label])=>found.bands?.[k]?.path?[[k,label,found.bands[k].path]]:[]);
  if(!paths.length)fail('failed-precondition','스크린샷을 한 장 이상 저장해 주세요.');
  await limit(req.auth.uid);
@@ -77,7 +78,7 @@ exports.analyzeWifi=onCall({region:'asia-northeast3',timeoutSeconds:120,maxInsta
  }
  const key=s=>[s.date,s.start,s.title].join('|');
  const [allSlots,allRows]=await Promise.all([db.collection('sessions').limit(2000).get(),db.collection('checks').where('roomId','==',found.roomId).limit(600).get()]);
- const index=new Map(allSlots.docs.map(x=>[x.id,x.data()]));
+ const index=new Map(allSlots.docs.map(x=>[x.id,x.data()]).filter(([,s])=>!s.deletedAt));
  const older=allRows.docs.map(x=>x.data()).filter(x=>index.has(x.sessionId)&&key(index.get(x.sessionId))<key(slot)&&Object.values(x.bands??{}).some(b=>b.path||typeof b.dbm==='number')).sort((a,b)=>key(index.get(b.sessionId)).localeCompare(key(index.get(a.sessionId))))[0];
  const metadata={expected:{common:room.ssids,perBand:room.ssidsByBand},current:summarize(found),prior:older?{date:index.get(older.sessionId).date,title:index.get(older.sessionId).title,measurements:summarize(older)}:null};
  try{const result=await runVision({...options,images,expectedBands:paths.map(([band])=>band),metadata:{...metadata,savedPhotoBands:paths.map(([,label],i)=>({index:i+1,label}))}});

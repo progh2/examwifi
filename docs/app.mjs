@@ -1,14 +1,14 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
-import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes,preserveAnalysis} from './core.mjs?v=20261206h';
+import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes,preserveAnalysis} from './core.mjs?v=20261206j';
 import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206g';
-import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206e';
+import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206j';
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
 import {createPhotoCache} from './photo-cache.mjs?v=20261206i';
 import {cloudStore,demoStore} from './store.mjs?v=20261206f';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const viewer=document.querySelector('#photo-viewer'),viewerImg=document.querySelector('#photo-image'),viewerTitle=document.querySelector('#photo-title'),viewerZoom=document.querySelector('#photo-zoom'),viewerError=document.querySelector('#photo-error');
 const photoCache=createPhotoCache(),previewUrls=new Map();
-const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false};
+const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false,trashOpen:false};
 let store,user,allowed=false,busy=false,error='',toastTimer,editing,importPreview,activeUid='',keySlots={},urls=[];
 const demo=new URLSearchParams(location.search).get('demo')==='1';
 const say=(msg)=>{toast.textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.textContent='',3600);};
@@ -19,8 +19,8 @@ const option=(x,l,s)=>'<option value="'+e(x)+'"'+(x===s?' selected':'')+'>'+e(l)
 const kinds={exam:'고사',test:'테스트'};
 const controls=(...args)=>args.join('');
 function selected(){return state.rooms.filter(x=>!x.archived).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));}
-function dates(){return [...new Set(state.sessions.map(s=>s.date))].sort();}
-function sessionRows(){return state.sessions.filter(x=>x.date===state.date&&!x.archived).sort((a,b)=>compareKey(a).localeCompare(compareKey(b),'ko',{numeric:true}));}
+function dates(){return [...new Set(state.sessions.filter(s=>!s.deletedAt).map(s=>s.date))].sort();}
+function sessionRows(){return state.sessions.filter(x=>x.date===state.date&&!x.archived&&!x.deletedAt).sort((a,b)=>compareKey(a).localeCompare(compareKey(b),'ko',{numeric:true}));}
 function examFor(s,r){return idx(state.assignments,cellId(s.id,r.id))??null;}
 function roomCheck(s,r){return idx(state.checks,cellId(s.id,r.id));}
 function found(s,r){const row=roomCheck(s,r),prev=previous(state.checks,state.sessions,s,r.id);const notices=signals(row,prev,r);return {row,prev,notices,st:status(row,notices)};}
@@ -57,14 +57,34 @@ function overview(slots,rooms){
 }
 function roomList(){return '<section class="card"><div class="section-title"><h2>시험실과 기준 SSID</h2><button class="primary" data-action="room">시험실 추가</button></div><p class="muted">공통 SSID와 대역별 SSID를 설정할 수 있어요. 아카이브해도 기존 기록은 남습니다.</p><div class="items">'+map(state.rooms.sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true})),r=>'<div class="item"><div><strong>'+e(r.name)+'</strong> '+(r.archived?'<span class="badge">아카이브</span>':'')+'<br><small>'+e(r.ssids?.join(', ')||'공통 SSID 없음')+' '+map(bands,([k,l])=>r.ssidsByBand?.[k]?.length?' · '+l+': '+e(r.ssidsByBand[k].join(', ')):'')+'</small></div><button data-action="room" data-key="'+e(r.id)+'">수정</button></div>')+(!state.rooms.length?'<div class="empty">등록된 시험실이 없어요.</div>':'')+'</div></section>';}
 function scheduleList(){
- const slots=state.sessions.filter(x=>x.date===state.date).sort((a,b)=>compareKey(a).localeCompare(compareKey(b)));
+ const slots=state.sessions.filter(x=>x.date===state.date&&!x.deletedAt).sort((a,b)=>compareKey(a).localeCompare(compareKey(b)));
+ const trash=state.sessions.filter(x=>x.deletedAt).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));
  return '<section class="card stack"><div class="section-title"><h2>날짜와 교시</h2><div class="row"><button data-action="bulk">여러 교시</button><button class="primary" data-action="session">교시 추가</button></div></div>'+
  '<div class="row date-row"><label>교시 날짜<input id="scheduleDay" type="date" value="'+e(state.date)+'"></label>'+
  (dates().length?'<label>등록된 날짜<select id="scheduleSavedDay">'+option('','날짜 선택','')+map(dates(),day=>option(day,day,state.date))+'</select></label>':'')+
  '<button data-action="today">오늘</button><button data-action="tomorrow">내일</button></div>'+
- '<p class="muted">선택한 날짜의 교시만 표시합니다. 다른 날짜에 같은 교시 이름을 써도 시간이 각각 저장돼요.</p><div class="items">'+
- map(slots,x=>'<div class="item"><div><strong>'+e(x.title)+'</strong> '+(x.archived?'<span class="badge">아카이브</span>':'')+'<br><small>'+e(x.start)+'–'+e(x.end)+' · '+(kinds[x.kind]??'고사')+'</small></div><button data-action="session" data-key="'+e(x.id)+'">수정</button></div>')+
- (!slots.length?'<div class="empty">이 날짜에 등록된 교시가 없어요.</div>':'')+'</div></section>';
+ '<p class="muted">선택한 날짜의 교시만 표시합니다. 다른 날짜에 같은 교시 이름을 써도 시간이 각각 저장돼요.</p><div class="items" id="schedule-items">'+
+ map(slots,x=>'<div class="item"><div><strong>'+e(x.title)+'</strong> '+(x.archived?'<span class="badge">아카이브</span>':'')+'<br><small>'+e(x.start)+'–'+e(x.end)+' · '+(kinds[x.kind]??'고사')+'</small></div><div class="row period-actions"><button data-action="session" data-key="'+e(x.id)+'">수정</button><button class="period-delete" data-action="trash-period" data-key="'+e(x.id)+'">삭제</button></div></div>')+
+ (!slots.length?'<div class="empty">이 날짜에 등록된 교시가 없어요.</div>':'')+'</div>'+
+ '<div class="schedule-trash"><button type="button" data-action="toggle-trash" aria-controls="period-trash-list" aria-expanded="'+state.trashOpen+'">휴지통 ('+trash.length+')</button>'+
+ '<div id="period-trash-list" class="items" '+(state.trashOpen?'':'hidden')+'><p class="muted">삭제한 교시의 사진, 분석과 감독 배정은 그대로 남아요. 복원하면 원래 날짜에 다시 표시됩니다.</p>'+
+ map(trash,x=>'<div class="item"><div><strong>'+e(x.date)+' · '+e(x.title)+'</strong><br><small>'+e(x.start)+'–'+e(x.end)+' · '+(kinds[x.kind]??'고사')+'</small></div><button data-action="restore-period" data-key="'+e(x.id)+'">복원</button></div>')+
+ (!trash.length?'<div class="empty">휴지통이 비어 있어요.</div>':'')+'</div></div></section>';
+}
+async function movePeriod(key,restore=false){
+ const p=idx(state.sessions,key);
+ if(!p||Boolean(p.deletedAt)!==restore)return;
+ if(!restore&&!confirm(p.date+' '+p.title+'을 휴지통으로 옮길까요? 사진과 점검 기록은 남습니다.'))return;
+ if(restore&&state.sessions.some(s=>s.id!==p.id&&!s.deletedAt&&!s.archived&&s.date===p.date&&s.title===p.title&&s.start===p.start)){
+  say('같은 날짜와 시작 시간에 같은 이름의 교시가 있어요. 그 교시를 수정하거나 삭제한 뒤 복원해 주세요.');return;
+ }
+ await work(async()=>{
+  const row={...p,deletedAt:restore?'':new Date().toISOString()};
+  await store.applyPlan([{collection:'sessions',before:p,row}]);
+  state.trashOpen=true;
+  if(restore)state.date=p.date;
+  await reload();say(restore?'교시를 복원했어요.':'교시를 휴지통으로 옮겼어요.');
+ });
 }
 const examNames={subject:'시험 과목',chief:'정감독',assistant:'부감독'};
 function examLabel(exam){
@@ -228,7 +248,7 @@ function updateTime(form,name,time){
 }
 const split=x=>[...new Set(String(x||'').split(/[\n,]/).map(v=>v.trim()).filter(Boolean))].slice(0,25);
 function roomForm(key){const r=idx(state.rooms,key)??{};show(frame(r.id?'시험실 수정':'시험실 추가','<form id="room-form" class="stack" data-key="'+e(r.id??'')+'"><label>시험실 이름<input name="name" required maxlength="80" placeholder="예: 3학년 1반" value="'+e(r.name)+'"></label><label>공통 기준 SSID (쉼표 또는 줄바꿈)<textarea name="ssids" maxlength="600" placeholder="예: SCHOOL-EXAM">'+e(r.ssids?.join(', '))+'</textarea></label><div class="three">'+map(bands,([k,l])=>'<label>'+l+' 전용 SSID<input name="ssid'+k+'" maxlength="250" value="'+e(r.ssidsByBand?.[k]?.join(', '))+'"></label>')+'</div><label class="checkbox"><input name="archived" type="checkbox" '+(r.archived?'checked':'')+'> 현재 점검표에서 숨기기</label><div class="dialog-actions"><button class="primary">저장</button></div></form>'));}
-function sessionForm(key,bulk=false){const s=idx(state.sessions,key)??{};show(frame(bulk?'여러 교시 한 번에 등록':s.id?'교시 수정':'교시 추가','<form id="'+(bulk?'bulk-form':'session-form')+'" class="stack" data-key="'+e(s.id??'')+'" data-last-start="'+e(s.start||'09:00')+'"><div class="fields"><label>날짜<input type="date" name="date" required value="'+e(s.date||state.date)+'"></label><label>구분<select name="kind">'+option('exam','고사',s.kind)+option('test','테스트',s.kind)+'</select></label></div>'+
+function sessionForm(key,bulk=false){const s=idx(state.sessions,key)??{};if(s.deletedAt)return;show(frame(bulk?'여러 교시 한 번에 등록':s.id?'교시 수정':'교시 추가','<form id="'+(bulk?'bulk-form':'session-form')+'" class="stack" data-key="'+e(s.id??'')+'" data-last-start="'+e(s.start||'09:00')+'"><div class="fields"><label>날짜<input type="date" name="date" required value="'+e(s.date||state.date)+'"></label><label>구분<select name="kind">'+option('exam','고사',s.kind)+option('test','테스트',s.kind)+'</select></label></div>'+
  (bulk?'<label>교시,시작,종료 · 종료를 비우면 50분 자동 추가<textarea name="periods" rows="5" required placeholder="1교시,09:00&#10;2교시,10:05,10:55"></textarea></label>':'<label>교시 / 점검 이름<input name="title" required maxlength="70" placeholder="예: 1교시" value="'+e(s.title)+'"></label><div class="fields">'+timeField('start','시작',s.start||'09:00')+timeField('end','종료',s.end||'09:50')+'</div><small class="time-help" aria-live="polite">5분 단위로 고르거나 0903처럼 직접 입력하세요.</small><label class="checkbox"><input type="checkbox" name="archived" '+(s.archived?'checked':'')+'> 현재 점검표에서 숨기기</label>')+
  '<div class="dialog-actions"><button class="primary">저장</button></div></form>'));}
 function readingsMarkup(items){
@@ -354,7 +374,7 @@ function readableSaveError(phase,err){
  return phase+' 실패: '+msg+visibleCode;
 }
 function recordForm(sid,rid){
- const s=idx(state.sessions,sid),r=idx(state.rooms,rid);if(!s||!r)return;
+ const s=idx(state.sessions,sid),r=idx(state.rooms,rid);if(!s||s.deletedAt||!r)return;
  const {row,prev,notices}=found(s,r);const assignment=examFor(s,r);const old=prev?idx(state.sessions,prev.sessionId):null;const roomOrder=selected();const nextRoom=roomOrder[roomOrder.findIndex(x=>x.id===r.id)+1]??null;
  resetUrls();show(frame(r.name+' · '+s.title,'<p class="muted">'+e(s.date)+' '+e(s.start)+'–'+e(s.end)+(old?' · 직전 기록: '+e(old.date)+' '+e(old.title):' · 비교할 직전 기록 없음')+'</p>'+
  '<form id="record-form" class="stack">'+examEditor(assignment)+batchPanel()+'<div class="band-jumps" aria-label="대역 바로가기">'+map(bands,([k,l])=>'<button type="button" data-action="band-jump" data-key="'+k+'">'+l+(row?.bands?.[k]?.path?' ✓':'')+'</button>')+'</div><div class="three record-bands">'+map(bands,([k,label])=>{
@@ -489,7 +509,7 @@ function exportCsv(){
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
+ switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
 document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-'))return;editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
@@ -501,7 +521,7 @@ document.addEventListener('invalid',ev=>{
 document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-form')&&f.id!=='ai-settings')return;ev.preventDefault();const a=new FormData(f), k=f.dataset.key, goNext=ev.submitter?.value==='next';
  work(async()=>{
  if(f.id==='room-form'){const name=String(a.get('name')).trim();if(!name)throw Error('시험실 이름을 입력하세요.');const r={id:k||id(),name,ssids:split(a.get('ssids')),ssidsByBand:Object.fromEntries(bands.map(([b])=>[b,split(a.get('ssid'+b))])),archived:a.has('archived')};await store.save('rooms',r);dialog.close();await reload();say('시험실을 저장했어요.');}
- if(f.id==='session-form'||f.id==='bulk-form'){const date=a.get('date'),kind=a.get('kind'),list=f.id==='bulk-form'?periods(a.get('periods')):[{title:String(a.get('title')).trim(),start:normalizeTime(a.get('start')),end:normalizeTime(a.get('end'))}];for(const s of list){const p=sessionProblem(date,s.start,s.end);if(!s.title||p)throw Error(p||'교시 이름을 입력하세요.');}if(new Set(list.map(s=>s.title+'|'+s.start)).size!==list.length)throw Error('같은 교시가 두 번 입력됐어요.');for(const s of list){if(state.sessions.some(x=>x.id!==k&&!x.archived&&x.date===date&&x.title===s.title&&x.start===s.start))throw Error('이미 같은 이름과 시작 시간의 교시가 있어요.');}for(const s of list)await store.save('sessions',{...s,id:k||id(),date,kind,archived:a.has('archived')});state.date=date;dialog.close();await reload();say('교시를 저장했어요.');}
+ if(f.id==='session-form'||f.id==='bulk-form'){const date=a.get('date'),kind=a.get('kind'),list=f.id==='bulk-form'?periods(a.get('periods')):[{title:String(a.get('title')).trim(),start:normalizeTime(a.get('start')),end:normalizeTime(a.get('end'))}];for(const s of list){const p=sessionProblem(date,s.start,s.end);if(!s.title||p)throw Error(p||'교시 이름을 입력하세요.');}if(new Set(list.map(s=>s.title+'|'+s.start)).size!==list.length)throw Error('같은 교시가 두 번 입력됐어요.');for(const s of list){if(state.sessions.some(x=>x.id!==k&&!x.archived&&!x.deletedAt&&x.date===date&&x.title===s.title&&x.start===s.start))throw Error('이미 같은 이름과 시작 시간의 교시가 있어요.');}const before=k?idx(state.sessions,k):null; if(k&&(!before||before.deletedAt))throw Error('휴지통의 교시는 먼저 복원해 주세요.'); const ops=list.map(s=>({collection:'sessions',before,row:{...before,...s,id:k||id(),date,kind,archived:a.has('archived')}}));await store.applyPlan(ops);state.date=date;dialog.close();await reload();say('교시를 저장했어요.');}
  if(f.id==='record-form'){
   const {s,r,nextRoom}=editing;
   const fields=[...f.querySelectorAll('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];

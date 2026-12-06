@@ -1,0 +1,46 @@
+"""Soft-delete a context with a picture and reopen it after restoring."""
+from io import BytesIO
+import os
+from PIL import Image
+from playwright.sync_api import sync_playwright,expect
+base=os.getenv("DEMO_URL","http://127.0.0.1:8336/")
+out=BytesIO()
+Image.new('RGB',(24,28),'navy').save(out,format='PNG')
+with sync_playwright() as p:
+ browser=p.chromium.launch(executable_path=os.getenv("CHROMIUM","/usr/bin/chromium"),args=['--no-sandbox'])
+ for width in (393,800):
+  pg=browser.new_page(viewport={'width':width,'height':850})
+  errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
+  pg.goto(base+'?demo=1')
+  pg.locator('.tile').first.click()
+  dialog=pg.locator('#dialog')
+  dialog.locator('[name="file24"]').set_input_files({'name':'fake.png','mimeType':'image/png','buffer':out.getvalue()})
+  dialog.locator('[name="notes"]').fill('복원 후 남아 있어야 하는 메모')
+  dialog.get_by_role('button',name='기록 저장').click()
+  expect(dialog.locator('#record-save-status')).to_have_text('점검 기록을 저장했어요.')
+  dialog.get_by_role('button',name='닫기',exact=True).first.click()
+  pg.get_by_role('button',name='날짜·교시').click()
+  delete=pg.locator('#schedule-items').get_by_role('button',name='삭제',exact=True)
+  pg.once('dialog',lambda d:d.dismiss())
+  delete.click()
+  expect(delete).to_be_visible()
+  pg.once('dialog',lambda d:d.accept())
+  delete.click()
+  expect(pg.locator('#schedule-items .item')).to_have_count(0)
+  expect(pg.locator('#period-trash-list')).to_contain_text('1교시')
+  expect(pg.get_by_role('button',name='휴지통 (1)')).to_be_visible()
+  pg.get_by_role('button',name='점검표',exact=True).click()
+  expect(pg.locator('.tile')).to_have_count(0)
+  pg.reload()
+  pg.get_by_role('button',name='날짜·교시').click()
+  pg.get_by_role('button',name='휴지통 (1)').click()
+  pg.locator('#period-trash-list').get_by_role('button',name='복원').click()
+  expect(pg.locator('#schedule-items .item')).to_have_count(1)
+  pg.get_by_role('button',name='점검표',exact=True).click()
+  pg.locator('.tile').first.click()
+  expect(dialog.locator('[name="notes"]')).to_have_value('복원 후 남아 있어야 하는 메모')
+  expect(dialog.get_by_role('button',name='2.4 GHz 스크린샷 크게 보기')).to_be_visible()
+  assert not errors,errors
+  pg.close()
+ browser.close()
+ print('PASS: cancel and confirm, trash survives reload, restore preserves the original Wi-Fi record and photo, phone and tablet.')

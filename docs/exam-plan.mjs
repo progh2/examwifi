@@ -1,4 +1,4 @@
-import {cellId,defaultEndTime,normalizeTime,sessionProblem} from './core.mjs?v=20261206e';
+import {cellId,defaultEndTime,normalizeTime,sessionProblem} from './core.mjs?v=20261206j';
 export const planHeaders=['날짜','교시','시작','종료','시험실','시험 과목','정감독','부감독','구분'];
 export const planFields=['subject','chief','assistant'];
 const aliases={
@@ -79,7 +79,7 @@ export function compilePlan(input,{sessions,rooms,assignments},newId){
   const slotKey=JSON.stringify([x.date,x.kind,x.title]);
   let slot=slots.get(slotKey);
   if(!slot){
-   const candidates=sessions.filter(s=>s.date===x.date&&s.title===x.title&&s.kind===x.kind);
+   const candidates=sessions.filter(s=>!s.deletedAt&&s.date===x.date&&s.title===x.title&&s.kind===x.kind);
    const exact=candidates.filter(s=>s.start===x.start);
    if(candidates.length>1&&exact.length!==1)throw problem(x.line,'같은 날짜·교시 이름이 여러 개예요. 시작 시간을 정확히 써 주세요.');
    const before=candidates.length>1?exact[0]:candidates[0]??null;
@@ -91,7 +91,7 @@ export function compilePlan(input,{sessions,rooms,assignments},newId){
    const start=stars[0]||before?.start;
    const end=ends[0]||(start===before?.start?before?.end:defaultEndTime(start));
    if(!start||!end||sessionProblem(x.date,start,end))throw problem(x.line,'새 교시는 시작 시간이 필요하고 종료는 시작보다 늦어야 해요.');
-   slot={id:before?.id??newId(),date:x.date,kind:x.kind,title:x.title,start,end,archived:false};
+   slot={...before,id:before?.id??newId(),date:x.date,kind:x.kind,title:x.title,start,end,archived:false};
    slots.set(slotKey,slot);put('sessions',before,slot);
   }
   let room=x.room&&roomNames.get(roomKey(x.room));

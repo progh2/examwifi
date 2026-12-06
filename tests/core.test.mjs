@@ -35,3 +35,11 @@ test('routine edits preserve an AI report; measurement changes retain it as stal
  assert.equal(status(row),'attention');
  assert.equal(status({...row,ai:stale}),'partial');
 });
+
+test('trashed sessions are not counted as prior Wi-Fi observations',()=>{
+ const early={id:'old',date:'2026-12-07',start:'09:00',title:'1교시'};
+ const now={id:'new',date:'2026-12-07',start:'10:00',title:'2교시'};
+ const record={sessionId:'old',roomId:'room',bands:{24:{path:'old-image'}}};
+ assert.equal(previous([record],[early,now],now,'room'),record);
+ assert.equal(previous([record],[{...early,deletedAt:'2026-12-07T15:00:00Z'},now],now,'room'),null);
+});

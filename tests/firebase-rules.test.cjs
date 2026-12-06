@@ -2,7 +2,7 @@
 // no-dependency unit-test command.
 const fs=require('node:fs');const assert=require('node:assert/strict');
 const {initializeTestEnvironment,assertFails,assertSucceeds}=require('@firebase/rules-unit-testing');
-const {doc,setDoc,getDoc,collection,getDocs}=require('firebase/firestore');
+const {doc,setDoc,getDoc,collection,getDocs,deleteDoc}=require('firebase/firestore');
 const {ref,uploadBytes,getBytes}=require('firebase/storage');
 (async()=>{
  const projectId='demo-exam-wifi';
@@ -66,6 +66,13 @@ const {ref,uploadBytes,getBytes}=require('firebase/storage');
   await assertFails(getBytes(ref(guest.storage(),path),1000));
   await assertFails(getBytes(ref(anonymous.storage(),path),1000));
   await assertSucceeds(getBytes(ref(staff.storage(),path),1000));
+  const period=doc(staff.firestore(),'sessions',slot), old=(await getDoc(period)).data();
+  await assertFails(deleteDoc(period));
+  await assertFails(setDoc(period,{...old,deletedAt:123}));
+  await assertSucceeds(setDoc(period,{...old,deletedAt:'2026-12-07T11:00:00.000Z'}));
+  await assertFails(setDoc(period,old));
+  assert.equal((await getDoc(r)).data().ai.stale,true);
+  await assertSucceeds(setDoc(period,{...old,deletedAt:''}));
   console.log('PASS: Google allowlist, rooms, sessions, records, revision, private Storage, anonymous denial.');
  } finally{await t.cleanup();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
