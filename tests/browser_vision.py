@@ -16,16 +16,20 @@ with sync_playwright() as p:
   export async function cloudStore(){
    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
    const room={id:'11111111-1111-4111-8111-111111111111',name:'테스트실',ssids:['LAB-EXAM'],ssidsByBand:{}};
-   const slot={id:'22222222-2222-4222-8222-222222222222',date:day,title:'1교시',kind:'test',start:'09:00',end:'09:50'};
+   const slot={id:'22222222-2222-4222-8222-222222222222',date:day,title:'2교시',kind:'exam',start:'10:00',end:'10:50'};
    const path='old-photo', images=new Map([[path,new Blob(['fake'],{type:'image/jpeg'})]]);
    let failOnce=true,uploadCount=0;
    const id=slot.id+'_'+room.id, empty={path:'',visibility:'unknown',ssid:'',channel:null,dbm:null};
    const old={level:'insufficient',model:'mock-sonnet',summary:'포맷 확인',text:'{"level":"insufficient","summary":"이전 화면 요약","text":"[2.4 GHz] 내용을 읽었어요.\\n[5 GHz] 중간까지'};
    let rows=[{id,roomId:room.id,sessionId:slot.id,bands:{24:{...empty,path},5:empty,6:empty},notes:'',ai:old,rev:1}];
+   const baseline={...slot,id:'33333333-3333-4333-8333-333333333333',title:'사전점검',kind:'test',start:'08:00',end:'08:50'};
+   const previous={...slot,id:'44444444-4444-4444-8444-444444444444',title:'1교시',start:'09:00',end:'09:50'};
+   const fixture=(s,ssid)=>({id:s.id+'_'+room.id,sessionId:s.id,roomId:room.id,bands:{24:{...empty,readings:[{ssid,channel:6,dbm:-51,truncated:false}]}}});
+   const comparisonRows=[fixture(baseline,'예시-기준망'),fixture(previous,'예시-새 관측')];
    const read={ssid:'LAB-EX…',channel:6,dbm:-63,truncated:true};
    return {
     onUser:cb=>cb({uid:'fake',email:'test@example.test'},true),
-    list:async c=>({rooms:[room],sessions:[slot],checks:rows})[c],
+    list:async c=>({rooms:[room],sessions:[baseline,previous,slot],checks:[...rows,...comparisonRows]})[c],
     save:async (c,row,rev)=>{if(c==='checks'){if(rows[0].rev!==rev)throw Error('revision');
         if(failOnce){failOnce=false;throw Object.assign(Error('mock transport'),{code:'unavailable'});}
         if(uploadCount!==3)throw Error('Expected to reuse all three uploaded images');
@@ -37,7 +41,7 @@ with sync_playwright() as p:
     },
     analyze:async args=>{
      if(args.structuredVersion!==2)throw Error('missing format version');
-     return {level:'attention',summary:'5 GHz 관측 0건',text:'[대역별 판독]\n- 5 GHz에 표시된 네트워크 없음.\n\n[권장 조치]\n- 위치를 바꿔 재측정.',readings:{24:[read],5:[],6:[]}};
+     return {level:'attention',summary:'5 GHz 관측 0건',text:'[대역별 판독]\n- 5 GHz에 표시된 네트워크 없음.\n\n[권장 조치]\n- 위치를 바꿔 재측정.',readings:{24:[read,{ssid:'예시-새 관측',channel:6,dbm:-65,truncated:false}],5:[],6:[]}};
     }
    };
   }"""))
@@ -46,7 +50,7 @@ with sync_playwright() as p:
   page.locator("[name=key]").fill("fake-key-for-mock-data")
   page.get_by_role("button",name="AI 설정 적용").click()
   page.get_by_role("button",name="점검표").click()
-  page.get_by_role("button",name="테스트실",exact=False).click()
+  page.locator(".group").filter(has=page.get_by_role("heading",name="2교시",exact=True)).get_by_role("button",name="테스트실",exact=False).click()
   d=page.locator("#dialog")
   expect(d.locator(".analysis-summary")).to_have_text("이전 화면 요약")
   expect(d.get_by_text("이전 분석이 중간에",exact=False)).to_be_visible()
@@ -85,6 +89,10 @@ with sync_playwright() as p:
   d.get_by_role('button',name='저장된 기록 AI 분석').click()
   expect(d.locator('.analysis-summary')).to_have_text('5 GHz 관측 0건')
   expect(d.get_by_role('heading',name='권장 조치')).to_be_visible()
+  expect(d.get_by_role('heading',name='사전점검과 비교')).to_be_visible()
+  expect(d.get_by_role('heading',name='직전 교시와 비교')).to_be_visible()
+  expect(d.get_by_text('이전 판독 목록에 없는 관측',exact=False)).to_contain_text('예시-새 관측')
+  expect(d.get_by_text('14 dB 하락',exact=False)).to_be_visible()
   expect(d.locator('.analysis-report').get_by_text('재분석 필요')).to_have_count(0)
   d.locator('[name="notes"]').fill('메모만 추가')
   d.get_by_role('button',name='기록 저장',exact=True).click()

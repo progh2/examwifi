@@ -7,6 +7,7 @@ import {createPhotoCache} from './photo-cache.mjs?v=20261206i';
 import {NO_EXAM,isNoExam,examSubject,classroomTone} from './exam-status.mjs?v=20261206l';
 import {cloudStore,demoStore} from './store.mjs?v=20261206f';
 import {orderedRooms,parseRoute,roomKey,routeRank} from './room-order.mjs?v=20261206m';
+import {comparisonReferences,withComparisons} from './comparison.mjs?v=20261206n';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const viewer=document.querySelector('#photo-viewer'),viewerImg=document.querySelector('#photo-image'),viewerTitle=document.querySelector('#photo-title'),viewerZoom=document.querySelector('#photo-zoom'),viewerError=document.querySelector('#photo-error');
 const photoCache=createPhotoCache(),previewUrls=new Map();
@@ -440,7 +441,7 @@ function readableSaveError(phase,err){
 function recordForm(sid,rid){
  const s=idx(state.sessions,sid),r=idx(state.rooms,rid);if(!s||s.deletedAt||!r)return;
  const {row,prev,notices}=found(s,r);const assignment=examFor(s,r);const old=prev?idx(state.sessions,prev.sessionId):null;const roomOrder=selected();const nextRoom=roomOrder.slice(roomOrder.findIndex(x=>x.id===r.id)+1).find(x=>!isNoExam(examFor(s,x)?.subject))??null;
- resetUrls();show(frame(r.name+' · '+s.title,'<p class="muted">'+e(s.date)+' '+e(s.start)+'–'+e(s.end)+(old?' · 직전 기록: '+e(old.date)+' '+e(old.title):' · 비교할 직전 기록 없음')+'</p>'+
+ resetUrls();show(frame(r.name+' · '+s.title,'<p class="muted">'+e(s.date)+' '+e(s.start)+'–'+e(s.end)+(old?' · 기본 경고의 비교 기록: '+e(old.date)+' '+e(old.title):'')+'</p>'+
  '<form id="record-form" class="stack">'+examEditor(assignment)+batchPanel()+'<div class="band-jumps" aria-label="대역 바로가기">'+map(bands,([k,l])=>'<button type="button" data-action="band-jump" data-key="'+k+'">'+l+(row?.bands?.[k]?.path?' ✓':'')+'</button>')+'</div><div class="three record-bands">'+map(bands,([k,label])=>{
  const b=row?.bands?.[k]??{},ssids=r.ssidsByBand?.[k]?.length?r.ssidsByBand[k]:(r.ssids??[]);
  return '<section class="band" id="band-'+k+'"><div class="section-title"><h3>'+label+'</h3><span class="badge '+(b.path?'ok':'')+'">'+(b.path?'사진 등록됨':'사진 없음')+'</span></div><div class="shot" data-shot="'+k+'">'+(b.path?'사진 불러오는 중…':'WiFi Analyzer 화면')+'</div><label class="upload-control"><span>'+(b.path?'사진 바꾸기':'사진 선택')+'</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label="'+label+' 스크린샷 선택" name="file'+k+'" data-file="'+k+'"></label>'+
@@ -451,6 +452,7 @@ function recordForm(sid,rid){
  })+'</div><label>점검 메모<textarea name="notes" maxlength="2500" placeholder="측정 위치, 체감 문제, 조치">'+e(row?.notes)+'</textarea></label>'+
  '<div aria-live="polite">'+map(notices,m=>'<div class="notice">⚠ '+e(m)+'</div>')+'</div>'+
  analysisCard(row?.ai)+
+ '<small>AI 분석은 같은 시험실의 사전점검과 오늘의 직전 교시를 따로 비교해요. 비교 기록은 SSID 판독값이 저장되어 있어야 해요.</small>'+
  '<small>이미지나 입력값을 변경했다면 먼저 저장하세요. 미검출은 측정 기기와 위치에 따라 달라질 수 있어요.</small><div id="record-save-status" class="record-save-status" role="status" aria-live="polite" tabindex="-1" hidden></div><div class="dialog-actions record-actions"><button type="button" data-action="close">닫기</button><button class="primary" value="stay">기록 저장</button>'+(nextRoom?'<button value="next" title="'+e(nextRoom.name)+'">저장 후 다음 실</button>':'')+'<button type="button" data-action="analyze" '+(demo||!aiEnabled||!row?.bands||!Object.values(row.bands).some(x=>x.path)?'disabled':'')+'>저장된 기록 AI 분석</button></div></form>'));
  editing={s,r,row,prev,nextRoom,assignment,saving:false,dirty:false,picked:new Set(),batch:[],batchFiles:new Map(),readings:new Map(),uploaded:new Map()};for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
 }
@@ -556,8 +558,10 @@ async function analyze(){
  const {row,s,r}=editing;if(!row)return;
  if(!confirm('이 시험실의 스크린샷(최대 3장), 기준 SSID, 측정값을 '+(state.provider==='openai'?'OpenAI':'Anthropic')+'에 전송할까요? AI 결과는 참고용입니다.'))return;
  await work(async()=>{const answer=await store.analyze({checkId:row.id,structuredVersion:2,provider:state.provider,model:state.model[state.provider],apiKey:state.key});const {level,summary,text,readings={}}=answer;
+ const comparison=comparisonReferences(state.sessions,state.checks,s,r.id);
+ const report=withComparisons(text,readings,comparison);
  const bs={...row.bands};for(const [k] of bands)if(Object.hasOwn(readings,k)&&Array.isArray(readings[k]))bs[k]=addReadings(bs[k],readings[k],expectedFor(r,k));
- const data={...row,bands:bs,ai:{level,summary,text,at:new Date().toISOString(),provider:state.provider,model:state.model[state.provider]},rev:row.rev+1,updatedAt:new Date().toISOString(),updatedBy:user.uid};await store.save('checks',data,row.rev);state.checks=[...state.checks.filter(x=>x.id!==row.id),data];render();recordForm(s.id,r.id);say('AI 분석과 판독값을 저장했어요.');},'스크린샷을 분석하고 있어요…');
+ const data={...row,bands:bs,ai:{level,summary,text:report,at:new Date().toISOString(),provider:state.provider,model:state.model[state.provider]},rev:row.rev+1,updatedAt:new Date().toISOString(),updatedBy:user.uid};await store.save('checks',data,row.rev);state.checks=[...state.checks.filter(x=>x.id!==row.id),data];render();recordForm(s.id,r.id);say('AI 분석과 판독값을 저장했어요.');},'스크린샷을 분석하고 있어요…');
 }
 async function work(fn,label){
  if(busy)return;busy=true;const buttons=[...document.querySelectorAll('button:not(:disabled)')];for(const b of buttons)b.disabled=true;if(label)say(label);
