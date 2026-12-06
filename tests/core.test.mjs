@@ -22,3 +22,16 @@ test('five-minute options preserve exact manual times and add a 50-minute period
  assert.equal(defaultEndTime('23:30'),'');
  assert.deepEqual(periods('1교시,0913\n2교시,10:20,11:07'),[{title:'1교시',start:'09:13',end:'10:03'},{title:'2교시',start:'10:20',end:'11:07'}]);
 });
+
+test('routine edits preserve an AI report; measurement changes retain it as stale',async()=>{
+ const {preserveAnalysis,status}=await import('../docs/core.mjs');
+ const b={path:'unchanged',ssid:'EXAM',channel:6,dbm:-57,visibility:'visible'};
+ const ai={level:'attention',summary:'이전 분석',text:'판독 결과'};
+ const row={ai,notes:'메모 이전',bands:{24:{...b,readings:[]}}};
+ assert.equal(preserveAnalysis(row,{24:b}),ai);
+ const stale=preserveAnalysis(row,{24:{...b,dbm:-71}});
+ assert.deepEqual(stale,{...ai,stale:true});
+ assert.equal(preserveAnalysis({...row,ai:stale},{24:b}),stale);
+ assert.equal(status(row),'attention');
+ assert.equal(status({...row,ai:stale}),'partial');
+});

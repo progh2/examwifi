@@ -27,9 +27,16 @@ export function signals(row,prev,room) {
  }
  return notices;
 }
+export function preserveAnalysis(row,nextBands){
+ const ai=row?.ai;
+ if(!ai||ai.stale)return ai??null;
+ const fields=['path','visibility','ssid','channel','dbm'];
+ const changed=bands.some(([k])=>fields.some(f=>(row.bands?.[k]?.[f]??null)!==(nextBands?.[k]?.[f]??null)));
+ return changed?{...ai,stale:true}:ai;
+}
 export function status(row,notices=[]) {
  if(!row)return 'empty';
- if(notices.length || row.ai?.level==='attention')return 'attention';
+ if(notices.length || (!row.ai?.stale&&row.ai?.level==='attention'))return 'attention';
  const n=Object.values(row.bands??{}).filter(x=>x.path||x.visibility==='absent'||x.visibility==='not_applicable').length;
  return n===3?'ok':n||row.notes?'partial':'empty';
 }

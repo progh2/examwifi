@@ -44,6 +44,13 @@ const {ref,uploadBytes,getBytes}=require('firebase/storage');
   await assertFails(setDoc(doc(guest.firestore(),'checks',key),{...packed,rev:4}));
 
   console.log('PASS: three photo paths and 24 validated AI readings in one save.');
+  const ai={level:'normal',summary:'test',text:'test',at:'2026-12-07',provider:'anthropic',model:'test-sonnet'};
+  await assertSucceeds(setDoc(r,{...packed,rev:4,ai}));
+  await assertFails(setDoc(r,{...packed,rev:5,ai:null}));
+  await assertSucceeds(setDoc(r,{...packed,rev:5,ai,notes:'Updated note'}));
+  await assertFails(setDoc(r,{...packed,rev:6,ai:{...ai,stale:'true'}}));
+  await assertSucceeds(setDoc(r,{...packed,rev:6,ai:{...ai,stale:true}}));
+
 
   const assignment={roomId:room,sessionId:slot,subject:'예시 과목',chief:'예시 정감독',assistant:''};
   const a=doc(staff.firestore(),'examAssignments',key);

@@ -1,5 +1,5 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
-import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes} from './core.mjs?v=20261206e';
+import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes,preserveAnalysis} from './core.mjs?v=20261206h';
 import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206g';
 import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206e';
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
@@ -45,7 +45,7 @@ function overview(slots,rooms){
  (!rooms.length||!slots.length?'<div class="empty">'+(!rooms.length?'시험실과 기준 SSID를 먼저 등록하세요. ':'')+(!slots.length?'이 날짜에 등록된 교시가 없어요.':'')+'<p>'+(!rooms.length?'<button class="primary" data-action="room">시험실 추가</button> ':'')+(!slots.length?'<button data-action="session">교시 추가</button>':'')+'</p></div>':'')+
  map(slots,s=>'<section class="group"><div class="section-title"><div><h2>'+e(s.title)+'</h2><small>'+e(s.start)+'–'+e(s.end)+' · '+(kinds[s.kind]??'고사')+'</small></div><span class="badge">'+rooms.length+'개 실</span></div><div class="grid">'+map(rooms,r=>{
  const {row,notices,st}=found(s,r);const exam=examFor(s,r); if(state.only&&st!=='attention')return '';
- return '<button class="tile" data-action="cell" data-key="'+e(s.id)+'" data-room="'+e(r.id)+'"><span class="cell-head"><strong>'+e(r.name)+'</strong><span class="badge '+st+'">'+statusLabels[st]+'</span></span>'+examLabel(exam)+'<span class="bandlist">'+map(bands,([k,l])=>'<span class="pill '+(row?.bands?.[k]?.path?'have':'')+'">'+l+(row?.bands?.[k]?.path?' ✓':row?.bands?.[k]?.visibility==='absent'?' !':row?.bands?.[k]?.visibility==='not_applicable'?' —':'')+'</span>')+'</span><small>'+e(notices[0]||row?.ai?.summary||r.ssids?.join(', ')||'')+'</small></button>';
+ return '<button class="tile" data-action="cell" data-key="'+e(s.id)+'" data-room="'+e(r.id)+'"><span class="cell-head"><strong>'+e(r.name)+'</strong><span class="badge '+st+'">'+statusLabels[st]+'</span></span>'+examLabel(exam)+'<span class="bandlist">'+map(bands,([k,l])=>'<span class="pill '+(row?.bands?.[k]?.path?'have':'')+'">'+l+(row?.bands?.[k]?.path?' ✓':row?.bands?.[k]?.visibility==='absent'?' !':row?.bands?.[k]?.visibility==='not_applicable'?' —':'')+'</span>')+'</span><small>'+e(notices[0]||(row?.ai?.stale?'이전 AI 분석 · 재분석 필요':row?.ai?.summary)||r.ssids?.join(', ')||'')+'</small></button>';
  })+(!rooms.some(r=>!state.only||found(s,r).st==='attention')?'<p class="muted">표시할 기록이 없어요.</p>':'')+'</div></section>');
 }
 function roomList(){return '<section class="card"><div class="section-title"><h2>시험실과 기준 SSID</h2><button class="primary" data-action="room">시험실 추가</button></div><p class="muted">공통 SSID와 대역별 SSID를 설정할 수 있어요. 아카이브해도 기존 기록은 남습니다.</p><div class="items">'+map(state.rooms.sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true})),r=>'<div class="item"><div><strong>'+e(r.name)+'</strong> '+(r.archived?'<span class="badge">아카이브</span>':'')+'<br><small>'+e(r.ssids?.join(', ')||'공통 SSID 없음')+' '+map(bands,([k,l])=>r.ssidsByBand?.[k]?.length?' · '+l+': '+e(r.ssidsByBand[k].join(', ')):'')+'</small></div><button data-action="room" data-key="'+e(r.id)+'">수정</button></div>')+(!state.rooms.length?'<div class="empty">등록된 시험실이 없어요.</div>':'')+'</div></section>';}
@@ -234,8 +234,9 @@ function representativeText(data,hasReadings,hasExpected){
 function analysisCard(ai){
  if(!ai)return '';
  const view=reportView(ai),bucket={normal:'특이사항 없음',attention:'확인 필요',insufficient:'판독 제한'};
- return '<section class="card analysis-report"><div class="section-title"><strong>최근 AI 분석</strong><span class="badge '+(ai.level==='attention'?'attention':'')+'">'+e(bucket[ai.level])+'</span></div>'+
+ return '<section class="card analysis-report"><div class="section-title"><strong>'+(ai.stale?'이전 AI 분석':'최근 AI 분석')+'</strong><span class="badge '+(ai.stale||ai.level==='attention'?'attention':'')+'">'+e(ai.stale?'재분석 필요':bucket[ai.level])+'</span></div>'+
   '<small>'+e(ai.model)+' · '+e(ai.at?.slice(0,10))+'</small><p class="analysis-summary">'+e(view.summary)+'</p>'+
+  (ai.stale?'<p class="notice">사진 또는 측정값이 바뀌었어요. 아래는 이전 분석이고, 새 분석이 완료되면 교체돼요.</p>':'')+
   (view.incomplete?'<p class="notice">이전 분석이 중간에 끝났어요. 남은 부분만 표시합니다. 전체 결과를 보려면 다시 분석해 주세요.</p>':'')+
   map(view.sections,section=>'<section class="report-section"><h4>'+e(section.title)+'</h4>'+map(section.lines,line=>'<p>'+e(line)+'</p>')+'</section>')+'</section>';
 }
@@ -395,8 +396,7 @@ async function commitRecord(form){
    if(reads?.length)bs[k].readings=reads;
   }
   const notes=String(f.get('notes')||'').trim();
-  const keepAi=canonical(bs)===canonical(row?.bands)&&notes===(row?.notes??'');
-  const data={id:check,roomId:r.id,sessionId:s.id,bands:bs,notes,ai:keepAi?(row?.ai??null):null,rev:(row?.rev??0)+1,updatedAt:now,updatedBy:uid};
+  const data={id:check,roomId:r.id,sessionId:s.id,bands:bs,notes,ai:preserveAnalysis(row,bs),rev:(row?.rev??0)+1,updatedAt:now,updatedBy:uid};
   phase='점검 기록 저장';saveStatus(count?'사진 업로드 완료 · 점검 기록 저장 중…':'점검 기록 저장 중…');
   try {
    if(changeExam)await store.applyPlan([{collection:'checks',before:row??null,row:data},{collection:'examAssignments',before:tag.assignment,row:assignment}]);
@@ -438,7 +438,7 @@ async function reload(){
 }
 function exportCsv(){
  const rows=[['날짜','구분','교시','시작','종료','시험실','상태','대역','SSID','채널','dBm','사진','관측','메모','AI 결과','시험 과목','정감독','부감독']];
- for(const s of sessionRows())for(const r of selected()){const {row,st}=found(s,r),exam=examFor(s,r);for(const [k,l] of bands){const b=row?.bands?.[k];rows.push([s.date,kinds[s.kind]??'고사',s.title,s.start,s.end,r.name,statusLabels[st],l,b?.ssid,b?.channel,b?.dbm,b?.path?'등록':'',b?.visibility,row?.notes,row?.ai?reportView(row.ai).body:'',exam?.subject,exam?.chief,exam?.assistant]);}}
+ for(const s of sessionRows())for(const r of selected()){const {row,st}=found(s,r),exam=examFor(s,r);for(const [k,l] of bands){const b=row?.bands?.[k];rows.push([s.date,kinds[s.kind]??'고사',s.title,s.start,s.end,r.name,statusLabels[st],l,b?.ssid,b?.channel,b?.dbm,b?.path?'등록':'',b?.visibility,row?.notes,row?.ai?(row.ai.stale?'[이전 분석 · 재분석 필요]\n':'')+reportView(row.ai).body:'',exam?.subject,exam?.chief,exam?.assistant]);}}
  const csv=rows.map(r=>r.map(v=>{let x=String(v??'');if(/^[\s]*[=+\-@]/.test(x)&&!/^-[0-9]+$/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"';}).join(',')).join('\r\n');
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }

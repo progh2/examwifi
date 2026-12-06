@@ -65,7 +65,8 @@ service cloud.firestore {
       && v.notes is string && v.notes.size()<=2500
       && v.rev is int && v.rev>0 && v.bands is map && v.bands.keys().hasOnly(['24','5','6'])
       && bandOK(v.bands['24'],key,'24') && bandOK(v.bands['5'],key,'5') && bandOK(v.bands['6'],key,'6')
-      && (v.ai==null || (v.ai is map && v.ai.keys().hasOnly(['level','summary','text','at','provider','model'])
+      && (v.ai==null || (v.ai is map && v.ai.keys().hasOnly(['level','summary','text','at','provider','model','stale'])
+      && v.ai.get('stale',false) is bool
       && v.ai.level in ['normal','attention','insufficient'] && v.ai.summary is string && v.ai.summary.size()<=200
       && v.ai.text is string && v.ai.text.size()<=8000 && v.ai.at is string && v.ai.at.size()<=40
       && v.ai.provider in ['openai','anthropic'] && v.ai.model is string && v.ai.model.size()<=60));
@@ -93,7 +94,8 @@ service cloud.firestore {
   match /checks/{key} {
     allow read: if staff();
     allow create: if staff() && checkOK(key) && request.resource.data.rev==1;
-    allow update: if staff() && checkOK(key) && request.resource.data.rev==resource.data.rev+1;
+    allow update: if staff() && checkOK(key) && request.resource.data.rev==resource.data.rev+1
+      && (resource.data.ai==null || request.resource.data.ai!=null);
   }
  }
 }
