@@ -6,7 +6,8 @@ let n=0;const id=()=>String(++n);
 test('CSV, Markdown and Excel tabs work without AI',()=>{
  for(const f of ['csv','md']){
   const data=parsePlan(templateText('2026-12-07',f));
-  assert.equal(data.length,2);
+  assert.equal(data.length,3);
+  assert.equal(data[2].subject,'시험없음');
   assert.equal(data[0].chief,'예시 정감독');
   assert.equal(compilePlan(data,state,id).preview[1].slot.end,'10:55');
  }

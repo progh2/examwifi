@@ -103,3 +103,13 @@
 .date-nav{flex-wrap:nowrap;gap:6px}
 .date-nav-status{margin:0;font-size:.9rem;font-weight:600;color:#365569}
 .date-nav-status:not(:empty){margin-top:5px;padding:6px 9px;background:#edf5fa;border-radius:8px}
+
+.tile.class-group-sky{background:#edf7ff;border-color:#c7e0f3}
+.tile.class-group-pink{background:#fff0f6;border-color:#f0cede}
+.tile.is-no-exam{background:#f0f2f4;border-color:#d8dfe5;color:#42515e}
+.badge.no-exam-badge{background:#dfe5e9;color:#34434e}
+.class-legend{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 10px;font-size:.79rem;color:#344b60}
+.class-legend span{border:1px solid #d8dfe5;border-radius:100px;padding:2px 8px}
+.legend-sky{background:#edf7ff}.legend-pink{background:#fff0f6}.legend-no-exam{background:#f0f2f4}
+.exam-none-toggle{margin-top:10px}
+.exam-fields[hidden],.exam-no-study[hidden]{display:none}

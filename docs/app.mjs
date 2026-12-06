@@ -1,9 +1,10 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
 import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes,preserveAnalysis,adjacentDate} from './core.mjs?v=20261206k';
 import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206g';
-import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206j';
+import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206l';
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
 import {createPhotoCache} from './photo-cache.mjs?v=20261206i';
+import {NO_EXAM,isNoExam,examSubject,classroomTone} from './exam-status.mjs?v=20261206l';
 import {cloudStore,demoStore} from './store.mjs?v=20261206f';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const viewer=document.querySelector('#photo-viewer'),viewerImg=document.querySelector('#photo-image'),viewerTitle=document.querySelector('#photo-title'),viewerZoom=document.querySelector('#photo-zoom'),viewerError=document.querySelector('#photo-error');
@@ -51,7 +52,7 @@ function render(){
  account.innerHTML=user?'<span>'+e(user.email)+'</span>'+(demo?'':'<button data-action="logout">로그아웃</button>'):'';
  if(!allowed){app.innerHTML='<div class="hero"><div><div class="overline">WI-FI CHECK DESK</div><h1>고사실 Wi-Fi 점검</h1><p>시험실별 와이파이 기록을 한곳에서 확인하세요.</p></div></div><section class="card stack">'+
  (user?'<h2>담당자 권한이 필요해요</h2><p>관리자에게 이 Google 계정을 허용 목록에 추가해 달라고 요청하세요.</p><div><button data-action="logout">다른 계정으로 로그인</button></div>':store?'<h2>Google 계정으로 시작</h2><p>학교에서 승인한 Google 계정만 기록을 볼 수 있습니다.</p><div><button class="primary" data-action="login">Google 로그인</button></div>':'<h2>Firebase 연결 전</h2><p>운영 데이터베이스가 아직 연결되지 않았어요. 설치 안내를 참고해 Firebase 설정을 입력하세요.</p><div><a class="button" href="?demo=1">샘플 화면 열기</a></div>')+mainError(error)+'</section>';return;}
- const slots=sessionRows(),rooms=selected(),cells=slots.flatMap(s=>rooms.map(r=>found(s,r)));
+ const slots=sessionRows(),rooms=selected(),cells=slots.flatMap(s=>rooms.filter(r=>!isNoExam(examFor(s,r)?.subject)).map(r=>found(s,r)));
  const nav=[['overview','점검표','▦'],['rooms','시험실·SSID','⌂'],['schedule','날짜·교시','▤'],['settings','설정','✦']];
  app.innerHTML=(demo?'<div class="banner">데모 · 이 브라우저에만 저장됩니다. 실제 학교 데이터나 API 키를 넣지 마세요.</div>':'')+
  '<div class="hero"><div><div class="overline">WI-FI CHECK DESK</div><h1>시험실 무선 환경 점검</h1><p>2.4 / 5 / 6 GHz · 교시별 스크린샷과 이상 징후 기록</p></div><div class="stats"><div class="stat"><b>'+cells.length+'</b>선택일 점검 칸</div><div class="stat"><b>'+cells.filter(x=>x.st==='ok').length+'</b>기록 완료</div><div class="stat"><b>'+cells.filter(x=>x.st==='attention').length+'</b>확인 필요</div></div></div>'+
@@ -63,10 +64,19 @@ function overview(slots,rooms){
  (dates().length?'<label>등록된 날짜<select id="savedDay">'+option('','날짜 선택','')+map(dates(),d=>option(d,d,state.date))+'</select></label>':'')+
  '<label class="checkbox"><input id="only" type="checkbox" '+(state.only?'checked':'')+'> 확인 필요만</label></div><div class="row compact-actions">'+dateNavButtons()+'<span class="grow"></span><button data-action="reload">새로고침</button><button data-action="export">선택일 CSV</button></div>'+dateNavStatus()+'</div>'+
  (!rooms.length||!slots.length?'<div class="empty">'+(!rooms.length?'시험실과 기준 SSID를 먼저 등록하세요. ':'')+(!slots.length?'이 날짜에 등록된 교시가 없어요.':'')+'<p>'+(!rooms.length?'<button class="primary" data-action="room">시험실 추가</button> ':'')+(!slots.length?'<button data-action="session">교시 추가</button>':'')+'</p></div>':'')+
- map(slots,s=>'<section class="group"><div class="section-title"><div><h2>'+e(s.title)+'</h2><small>'+e(s.start)+'–'+e(s.end)+' · '+(kinds[s.kind]??'고사')+'</small></div><span class="badge">'+rooms.length+'개 실</span></div><div class="grid">'+map(rooms,r=>{
- const {row,notices,st}=found(s,r);const exam=examFor(s,r); if(state.only&&st!=='attention')return '';
- return '<button class="tile" data-action="cell" data-key="'+e(s.id)+'" data-room="'+e(r.id)+'"><span class="cell-head"><strong>'+e(r.name)+'</strong><span class="badge '+st+'">'+statusLabels[st]+'</span></span>'+examLabel(exam)+'<span class="bandlist">'+map(bands,([k,l])=>'<span class="pill '+(row?.bands?.[k]?.path?'have':'')+'">'+l+(row?.bands?.[k]?.path?' ✓':row?.bands?.[k]?.visibility==='absent'?' !':row?.bands?.[k]?.visibility==='not_applicable'?' —':'')+'</span>')+'</span><small>'+e(notices[0]||(row?.ai?.stale?'이전 AI 분석 · 재분석 필요':row?.ai?.summary)||r.ssids?.join(', ')||'')+'</small></button>';
- })+(!rooms.some(r=>!state.only||found(s,r).st==='attention')?'<p class="muted">표시할 기록이 없어요.</p>':'')+'</div></section>');
+ (rooms.some(r=>classroomTone(r.name))||slots.some(s=>rooms.some(r=>isNoExam(examFor(s,r)?.subject)))?
+ '<div class="class-legend" aria-label="점검표 색상 안내"><span class="legend-sky">1~4반</span><span class="legend-pink">5~6반</span><span class="legend-no-exam">시험 없음</span></div>':'')+
+ map(slots,s=>{
+ const excluded=rooms.filter(r=>isNoExam(examFor(s,r)?.subject)).length;
+ const visible=rooms.filter(r=>!state.only||(!isNoExam(examFor(s,r)?.subject)&&found(s,r).st==='attention'));
+ return '<section class="group"><div class="section-title"><div><h2>'+e(s.title)+'</h2><small>'+e(s.start)+'–'+e(s.end)+' · '+(kinds[s.kind]??'고사')+'</small></div><span class="badge">'+rooms.length+'개 실'+(excluded?' · 시험 없음 '+excluded:'')+'</span></div><div class="grid">'+map(visible,r=>{
+ const exam=examFor(s,r),noExam=isNoExam(exam?.subject),tone=classroomTone(r.name);
+ const start='<button class="tile'+(tone?' class-group-'+tone:'')+(noExam?' is-no-exam':'')+'" data-action="cell" data-key="'+e(s.id)+'" data-room="'+e(r.id)+'"><span class="cell-head"><strong>'+e(r.name)+'</strong>';
+ if(noExam)return start+'<span class="badge no-exam-badge">시험 없음</span></span><small>점검 대상 아님</small></button>';
+ const {row,notices,st}=found(s,r);
+ return start+'<span class="badge '+st+'">'+statusLabels[st]+'</span></span>'+examLabel(exam)+'<span class="bandlist">'+map(bands,([k,l])=>'<span class="pill '+(row?.bands?.[k]?.path?'have':'')+'">'+l+(row?.bands?.[k]?.path?' ✓':row?.bands?.[k]?.visibility==='absent'?' !':row?.bands?.[k]?.visibility==='not_applicable'?' —':'')+'</span>')+'</span><small>'+e(notices[0]||(row?.ai?.stale?'이전 AI 분석 · 재분석 필요':row?.ai?.summary)||r.ssids?.join(', ')||'')+'</small></button>';
+ })+(!visible.length?'<p class="muted">표시할 기록이 없어요.</p>':'')+'</div></section>';
+ });
 }
 function roomList(){return '<section class="card"><div class="section-title"><h2>시험실과 기준 SSID</h2><button class="primary" data-action="room">시험실 추가</button></div><p class="muted">공통 SSID와 대역별 SSID를 설정할 수 있어요. 아카이브해도 기존 기록은 남습니다.</p><div class="items">'+map(state.rooms.sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true})),r=>'<div class="item"><div><strong>'+e(r.name)+'</strong> '+(r.archived?'<span class="badge">아카이브</span>':'')+'<br><small>'+e(r.ssids?.join(', ')||'공통 SSID 없음')+' '+map(bands,([k,l])=>r.ssidsByBand?.[k]?.length?' · '+l+': '+e(r.ssidsByBand[k].join(', ')):'')+'</small></div><button data-action="room" data-key="'+e(r.id)+'">수정</button></div>')+(!state.rooms.length?'<div class="empty">등록된 시험실이 없어요.</div>':'')+'</div></section>';}
 function scheduleList(){
@@ -102,16 +112,28 @@ async function movePeriod(key,restore=false){
 const examNames={subject:'시험 과목',chief:'정감독',assistant:'부감독'};
 function examLabel(exam){
  if(!exam)return '';
+ if(isNoExam(exam.subject))return '<span class="exam-tile"><span class="badge no-exam-badge">시험 없음</span></span>';
  return '<span class="exam-tile">'+(exam.subject?'<b>'+e(exam.subject)+'</b>':'')+
   map(['chief','assistant'],k=>exam[k]?'<small>'+examNames[k]+' '+e(exam[k])+'</small>':'')+'</span>';
 }
 function examEditor(exam){
- return '<details class="exam-editor" '+(exam&&planFields.some(k=>exam[k])?'open':'')+'><summary>시험 과목 · 감독 배정</summary><div class="three">'+
-  map(planFields,k=>'<label>'+examNames[k]+'<input name="exam-'+k+'" maxlength="80" value="'+e(exam?.[k])+'"></label>')+'</div>'+
+ const none=isNoExam(exam?.subject);
+ return '<details class="exam-editor" '+(exam&&planFields.some(k=>exam[k])?'open':'')+'><summary>시험 과목 · 감독 배정</summary>'+
+  '<label class="checkbox exam-none-toggle"><input type="checkbox" name="exam-no-exam" '+(none?'checked':'')+'> 시험 없음</label>'+
+  '<div class="three exam-fields" '+(none?'hidden':'')+'>'+map(planFields,k=>'<label>'+examNames[k]+'<input name="exam-'+k+'" maxlength="80" value="'+e(none&&k==='subject'?'':exam?.[k])+'"></label>')+'</div>'+
+  '<p class="muted exam-no-study" '+(none?'':'hidden')+'>점검표에서 시험 없음으로 표시해요. 이미 저장된 사진이나 점검 기록은 남습니다.</p>'+
   '<button type="button" data-action="save-exam">시험 정보만 저장</button></details>';
+}
+function syncExamEditor(form,fromSubject=false){
+ const toggle=form.elements['exam-no-exam'],subject=form.elements['exam-subject'];
+ if(!toggle||!subject)return;
+ if(fromSubject&&isNoExam(subject.value)){toggle.checked=true;subject.value='';}
+ const editor=toggle.closest('.exam-editor');
+ editor.querySelector('.exam-fields').hidden=toggle.checked;editor.querySelector('.exam-no-study').hidden=!toggle.checked;
 }
 function examValues(form,tag){
  const values=Object.fromEntries(planFields.map(k=>[k,String(form.elements['exam-'+k]?.value??'').trim()]));
+ values.subject=form.elements['exam-no-exam']?.checked?NO_EXAM:examSubject(values.subject);
  if(!tag.assignment&&!Object.values(values).some(Boolean))return null;
  return {id:cellId(tag.s.id,tag.r.id),roomId:tag.r.id,sessionId:tag.s.id,...values};
 }
@@ -129,7 +151,7 @@ function importSection(){
   '<div class="row"><button type="button" data-action="plan-template" data-key="csv">CSV 양식 받기</button><button type="button" data-action="plan-template" data-key="md">마크다운 양식 받기</button></div>'+
   '<label>CSV 또는 마크다운 파일<input id="plan-file" type="file" accept=".csv,.tsv,.txt,.md,text/plain,text/csv,text/tab-separated-values"></label>'+
   '<label>표 붙여넣기<textarea id="plan-input" rows="7" maxlength="200000" placeholder="날짜,교시,시작,종료,시험실,시험 과목,정감독,부감독,구분"></textarea></label>'+
-  '<small>한 줄에 교시와 시험실 한 조합을 입력하세요. 기존 배정에서 비워 둔 칸은 유지됩니다. 새 교시는 시작 시간이 필요하고 종료를 비우면 50분이 더해져요.</small>'+
+  '<small>한 줄에 교시와 시험실 한 조합을 입력하세요. 시험이 없으면 과목에 ‘시험없음’을 입력하세요. 기존 배정에서 비워 둔 칸은 유지됩니다. 새 교시는 시작 시간이 필요하고 종료를 비우면 50분이 더해져요.</small>'+
   '<div class="row"><button type="button" class="primary" data-action="plan-preview">반영 미리보기</button></div><div id="plan-result" role="status"></div></section>';
 }
 function downloadTemplate(type){
@@ -517,14 +539,14 @@ async function reload(){
 }
 function exportCsv(){
  const rows=[['날짜','구분','교시','시작','종료','시험실','상태','대역','SSID','채널','dBm','사진','관측','메모','AI 결과','시험 과목','정감독','부감독']];
- for(const s of sessionRows())for(const r of selected()){const {row,st}=found(s,r),exam=examFor(s,r);for(const [k,l] of bands){const b=row?.bands?.[k];rows.push([s.date,kinds[s.kind]??'고사',s.title,s.start,s.end,r.name,statusLabels[st],l,b?.ssid,b?.channel,b?.dbm,b?.path?'등록':'',b?.visibility,row?.notes,row?.ai?(row.ai.stale?'[이전 분석 · 재분석 필요]\n':'')+reportView(row.ai).body:'',exam?.subject,exam?.chief,exam?.assistant]);}}
+ for(const s of sessionRows())for(const r of selected()){const {row,st}=found(s,r),exam=examFor(s,r),noExam=isNoExam(exam?.subject);for(const [k,l] of bands){const b=row?.bands?.[k];rows.push([s.date,kinds[s.kind]??'고사',s.title,s.start,s.end,r.name,noExam?'시험 없음':statusLabels[st],l,b?.ssid,b?.channel,b?.dbm,b?.path?'등록':'',b?.visibility,row?.notes,row?.ai?(row.ai.stale?'[이전 분석 · 재분석 필요]\n':'')+reportView(row.ai).body:'',noExam?NO_EXAM:exam?.subject,noExam?'':exam?.chief,noExam?'':exam?.assistant]);}}
  const csv=rows.map(r=>r.map(v=>{let x=String(v??'');if(/^[\s]*[=+\-@]/.test(x)&&!/^-[0-9]+$/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"';}).join(',')).join('\r\n');
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
  switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
-document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-'))return;editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
+document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-')){if(x.name==='exam-no-exam'||x.name==='exam-subject')syncExamEditor(x.form,x.name==='exam-subject');return;}editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
 document.addEventListener('invalid',ev=>{
  const field=ev.target;if(!field.closest('#record-form'))return;

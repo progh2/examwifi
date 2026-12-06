@@ -1,9 +1,10 @@
+import {examSubject,NO_EXAM} from './exam-status.mjs?v=20261206l';
 import {cellId,defaultEndTime,normalizeTime,sessionProblem} from './core.mjs?v=20261206j';
 export const planHeaders=['날짜','교시','시작','종료','시험실','시험 과목','정감독','부감독','구분'];
 export const planFields=['subject','chief','assistant'];
 const aliases={
  date:['날짜','시험일','일자','date'],title:['교시','시험교시','period'],start:['시작','시작시간','start'],end:['종료','종료시간','끝','end'],
- room:['시험실','교실','고사실','room'],subject:['과목','시험과목','subject'],chief:['정감독','주감독','chief'],
+ room:['시험실','교실','고사실','room'],subject:['과목','과목명','시험과목','시험과목명','subject'],chief:['정감독','주감독','chief'],
  assistant:['부감독','보조감독','assistant'],kind:['구분','종류','kind'],
 };
 const trim=x=>String(x??'').normalize('NFC').trim();
@@ -62,7 +63,7 @@ export function parsePlan(source){
   if(sessionProblem(date,'09:00','09:01'))throw problem(line,'날짜를 YYYY-MM-DD 형식으로 확인해 주세요.');
   if(!title||title.length>70||!kind)throw problem(line,'교시와 구분(고사 또는 테스트)을 확인해 주세요.');
   if(val('start')&&!start||val('end')&&!end)throw problem(line,'시간을 09:00 같은 형식으로 입력해 주세요.');
-  const room=val('room'), data=Object.fromEntries(planFields.map(k=>[k,val(k)]));
+  const room=val('room'), data=Object.fromEntries(planFields.map(k=>[k,k==='subject'?examSubject(val(k)):val(k)]));
   if([room,...Object.values(data)].some(x=>x.length>80||/[\u0000-\u001f\u007f]/.test(x)))throw problem(line,'시험실·과목·감독 이름은 각 80자 이내 한 줄로 입력해 주세요.');
   if(!room&&Object.values(data).some(Boolean))throw problem(line,'과목이나 감독 배정에는 시험실이 필요해요.');
   return {line,date,title,start,end,kind,room,...data};
@@ -119,7 +120,7 @@ export function compilePlan(input,{sessions,rooms,assignments},newId){
  return {ops,preview};
 }
 export function templateText(date,format){
- const rows=[planHeaders,[date,'1교시','09:00','09:50','예시 1고사실','예시 국어','예시 정감독','예시 부감독','고사'],[date,'2교시','10:05','','예시 1고사실','예시 영어','','','고사']];
+ const rows=[planHeaders,[date,'1교시','09:00','09:50','예시 1고사실','예시 국어','예시 정감독','예시 부감독','고사'],[date,'2교시','10:05','','예시 1고사실','예시 영어','','','고사'],[date,'2교시','10:05','','예시 2고사실',NO_EXAM,'','','고사']];
  return format==='md'?[rows[0],planHeaders.map(()=> '---'),...rows.slice(1)].map(x=>'| '+x.join(' | ')+' |').join('\n')+'\n':
   rows.map(x=>x.map(s=>'"'+s.replace(/"/g,'""')+'"').join(',')).join('\r\n')+'\r\n';
 }
