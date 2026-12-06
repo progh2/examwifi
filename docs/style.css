@@ -99,3 +99,7 @@
 .schedule-trash{border-top:1px solid #dce6ed;padding-top:13px}
 #period-trash-list{margin-top:8px}
 #period-trash-list[hidden]{display:none}
+
+.date-nav{flex-wrap:nowrap;gap:6px}
+.date-nav-status{margin:0;font-size:.9rem;font-weight:600;color:#365569}
+.date-nav-status:not(:empty){margin-top:5px;padding:6px 9px;background:#edf5fa;border-radius:8px}

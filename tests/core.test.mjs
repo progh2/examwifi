@@ -43,3 +43,14 @@ test('trashed sessions are not counted as prior Wi-Fi observations',()=>{
  assert.equal(previous([record],[early,now],now,'room'),record);
  assert.equal(previous([record],[{...early,deletedAt:'2026-12-07T15:00:00Z'},now],now,'room'),null);
 });
+
+test('date navigation steps between registered dates and stops at both ends',async()=>{
+ const {adjacentDate}=await import('../docs/core.mjs');
+ const dates=['2026-12-08','2026-12-03','2026-12-01','2026-12-03'];
+ assert.equal(adjacentDate(dates,'2026-12-01',-1),null);
+ assert.equal(adjacentDate(dates,'2026-12-01',1),'2026-12-03');
+ assert.equal(adjacentDate(dates,'2026-12-07',-1),'2026-12-03');
+ assert.equal(adjacentDate(dates,'2026-12-07',1),'2026-12-08');
+ assert.equal(adjacentDate(dates,'2026-12-08',1),null);
+ assert.equal(adjacentDate([],'2026-12-07',-1),null);
+});

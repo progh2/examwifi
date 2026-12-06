@@ -2,6 +2,15 @@ export const bands = [['24','2.4 GHz'],['5','5 GHz'],['6','6 GHz']];
 export const id = () => crypto.randomUUID();
 export const esc = v => String(v ?? '').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 export const dateKST = (d=new Date()) => new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+export function adjacentDate(registered,selected,direction){
+ if(direction!==-1&&direction!==1)return null;
+ let found=null;
+ for(const d of registered){
+  if(direction===-1&&d<selected&&(!found||d>found))found=d;
+  if(direction===1&&d>selected&&(!found||d<found))found=d;
+ }
+ return found;
+}
 export const cellId = (sessionId,roomId) => sessionId+'_'+roomId;
 export const statusLabels = {empty:'미기록',partial:'일부 등록',ok:'기록 완료',attention:'확인 필요'};
 export const compareKey = s => [s.date,s.start || '00:00',s.title].join('|');

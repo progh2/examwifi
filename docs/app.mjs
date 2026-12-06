@@ -1,5 +1,5 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
-import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes,preserveAnalysis} from './core.mjs?v=20261206j';
+import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes,preserveAnalysis,adjacentDate} from './core.mjs?v=20261206k';
 import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206g';
 import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206j';
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
@@ -20,6 +20,19 @@ const kinds={exam:'고사',test:'테스트'};
 const controls=(...args)=>args.join('');
 function selected(){return state.rooms.filter(x=>!x.archived).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));}
 function dates(){return [...new Set(state.sessions.filter(s=>!s.deletedAt).map(s=>s.date))].sort();}
+const dateNavButtons=()=>'<div class="row date-nav" role="group" aria-label="날짜 이동"><button type="button" data-action="today">오늘</button><button type="button" data-action="date-prev">이전</button><button type="button" data-action="date-next">다음</button></div>';
+const dateNavStatus=()=>'<p class="date-nav-status" data-date-status role="status" aria-live="polite"></p>';
+function navigateDate(action){
+ const options=dates(), direction=action==='date-prev'?-1:1;
+ const next=action==='today'?dateKST():adjacentDate(options,state.date,direction);
+ if(!next){
+  const status=app.querySelector('[data-date-status]');
+  if(status)status.textContent=options.length?(direction<0?'이전에 등록된 날짜가 없어요.':'다음에 등록된 날짜가 없어요.'):'등록된 날짜가 없어요.';
+  return;
+ }
+ state.date=next;render();
+ app.querySelector('.date-nav [data-action="'+action+'"]')?.focus({preventScroll:true});
+}
 function sessionRows(){return state.sessions.filter(x=>x.date===state.date&&!x.archived&&!x.deletedAt).sort((a,b)=>compareKey(a).localeCompare(compareKey(b),'ko',{numeric:true}));}
 function examFor(s,r){return idx(state.assignments,cellId(s.id,r.id))??null;}
 function roomCheck(s,r){return idx(state.checks,cellId(s.id,r.id));}
@@ -48,7 +61,7 @@ function render(){
 function overview(slots,rooms){
  return '<div class="toolbar"><div class="row date-row"><label>점검 날짜<input id="day" type="date" value="'+e(state.date)+'"></label>'+
  (dates().length?'<label>등록된 날짜<select id="savedDay">'+option('','날짜 선택','')+map(dates(),d=>option(d,d,state.date))+'</select></label>':'')+
- '<label class="checkbox"><input id="only" type="checkbox" '+(state.only?'checked':'')+'> 확인 필요만</label></div><div class="row compact-actions"><button data-action="today">오늘</button><button data-action="tomorrow">내일</button><span class="grow"></span><button data-action="reload">새로고침</button><button data-action="export">선택일 CSV</button></div></div>'+
+ '<label class="checkbox"><input id="only" type="checkbox" '+(state.only?'checked':'')+'> 확인 필요만</label></div><div class="row compact-actions">'+dateNavButtons()+'<span class="grow"></span><button data-action="reload">새로고침</button><button data-action="export">선택일 CSV</button></div>'+dateNavStatus()+'</div>'+
  (!rooms.length||!slots.length?'<div class="empty">'+(!rooms.length?'시험실과 기준 SSID를 먼저 등록하세요. ':'')+(!slots.length?'이 날짜에 등록된 교시가 없어요.':'')+'<p>'+(!rooms.length?'<button class="primary" data-action="room">시험실 추가</button> ':'')+(!slots.length?'<button data-action="session">교시 추가</button>':'')+'</p></div>':'')+
  map(slots,s=>'<section class="group"><div class="section-title"><div><h2>'+e(s.title)+'</h2><small>'+e(s.start)+'–'+e(s.end)+' · '+(kinds[s.kind]??'고사')+'</small></div><span class="badge">'+rooms.length+'개 실</span></div><div class="grid">'+map(rooms,r=>{
  const {row,notices,st}=found(s,r);const exam=examFor(s,r); if(state.only&&st!=='attention')return '';
@@ -62,7 +75,7 @@ function scheduleList(){
  return '<section class="card stack"><div class="section-title"><h2>날짜와 교시</h2><div class="row"><button data-action="bulk">여러 교시</button><button class="primary" data-action="session">교시 추가</button></div></div>'+
  '<div class="row date-row"><label>교시 날짜<input id="scheduleDay" type="date" value="'+e(state.date)+'"></label>'+
  (dates().length?'<label>등록된 날짜<select id="scheduleSavedDay">'+option('','날짜 선택','')+map(dates(),day=>option(day,day,state.date))+'</select></label>':'')+
- '<button data-action="today">오늘</button><button data-action="tomorrow">내일</button></div>'+
+ dateNavButtons()+'</div>'+dateNavStatus()+
  '<p class="muted">선택한 날짜의 교시만 표시합니다. 다른 날짜에 같은 교시 이름을 써도 시간이 각각 저장돼요.</p><div class="items" id="schedule-items">'+
  map(slots,x=>'<div class="item"><div><strong>'+e(x.title)+'</strong> '+(x.archived?'<span class="badge">아카이브</span>':'')+'<br><small>'+e(x.start)+'–'+e(x.end)+' · '+(kinds[x.kind]??'고사')+'</small></div><div class="row period-actions"><button data-action="session" data-key="'+e(x.id)+'">수정</button><button class="period-delete" data-action="trash-period" data-key="'+e(x.id)+'">삭제</button></div></div>')+
  (!slots.length?'<div class="empty">이 날짜에 등록된 교시가 없어요.</div>':'')+'</div>'+
@@ -509,7 +522,7 @@ function exportCsv(){
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
+ switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':photoCache.clear();resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'trash-period':movePeriod(k);break;case'restore-period':movePeriod(k,true);break;case'toggle-trash':{state.trashOpen=!state.trashOpen;b.setAttribute('aria-expanded',String(state.trashOpen));document.querySelector('#period-trash-list').hidden=!state.trashOpen;break;}case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'open-photo':openPhoto(k);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':case'date-prev':case'date-next':navigateDate(b.dataset.action);break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
 document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-'))return;editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
