@@ -38,6 +38,7 @@ with sync_playwright() as p:
  page.locator('[name=provider]').select_option('anthropic')
  hint('API 키 입력')
  save('test-fake-key-claude',True)
+ hint('이 브라우저에 저장됨 · 바꿀 때만 입력')
  settings(base)
  expect(page.locator('[name=provider]')).to_have_value('anthropic')
  hint('이 브라우저에 저장됨 · 바꿀 때만 입력')
