@@ -1,6 +1,6 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
 import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes,preserveAnalysis,adjacentDate} from './core.mjs?v=20261206k';
-import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206g';
+import {bandLabels,bandAssignments,automaticReading,addReadings,reportView,strongestFirst} from './wifi-vision.mjs?v=20261207a';
 import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206l';
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
 import {createPhotoCache} from './photo-cache.mjs?v=20261206i';
@@ -320,7 +320,7 @@ function sessionForm(key,bulk=false){const s=idx(state.sessions,key)??{};if(s.de
  (bulk?'<label>교시,시작,종료 · 종료를 비우면 50분 자동 추가<textarea name="periods" rows="5" required placeholder="1교시,09:00&#10;2교시,10:05,10:55"></textarea></label>':'<label>교시 / 점검 이름<input name="title" required maxlength="70" placeholder="예: 1교시" value="'+e(s.title)+'"></label><div class="fields">'+timeField('start','시작',s.start||'09:00')+timeField('end','종료',s.end||'09:50')+'</div><small class="time-help" aria-live="polite">5분 단위로 고르거나 0903처럼 직접 입력하세요.</small><label class="checkbox"><input type="checkbox" name="archived" '+(s.archived?'checked':'')+'> 현재 점검표에서 숨기기</label>')+
  '<div class="dialog-actions"><button class="primary">저장</button></div></form>'));}
 function readingsMarkup(items){
- return items?.length?'<div class="ai-readings"><strong>자동 판독 · '+items.length+'개</strong><ul>'+map(items,v=>'<li><span><b>'+e(v.ssid||'SSID 판독 불가')+'</b>'+(v.truncated?' <small class="read-cut">일부만 판독</small>':'')+'<small class="reading-values">채널 '+e(v.channel??'—')+' · '+e(v.dbm==null?'신호 —':v.dbm+' dBm')+'</small></span></li>')+'</ul></div>':'';
+ return items?.length?'<div class="ai-readings"><strong>자동 판독 · '+items.length+'개 · 신호 강한 순</strong><ul>'+map(strongestFirst(items),v=>'<li><span><b>'+e(v.ssid||'SSID 판독 불가')+'</b>'+(v.truncated?' <small class="read-cut">일부만 판독</small>':'')+'<small class="reading-values">채널 '+e(v.channel??'—')+' · '+e(v.dbm==null?'신호 —':v.dbm+' dBm')+'</small></span></li>')+'</ul></div>':'';
 }
 function representativeText(data,hasReadings,hasExpected){
  const parts=[data.ssid,data.channel!=null?'채널 '+data.channel:'',data.dbm!=null?data.dbm+' dBm':''].filter(Boolean);

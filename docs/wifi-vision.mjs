@@ -1,4 +1,8 @@
 export const bandLabels={'24':'2.4 GHz','5':'5 GHz','6':'6 GHz'};
+export function strongestFirst(readings){
+ const signal=v=>Number.isFinite(v?.dbm)?v.dbm:-Infinity;
+ return [...(readings??[])].sort((a,b)=>signal(b)-signal(a));
+}
 export function bandAssignments(scans,count){
  const tags=Array.from({length:count},(_,i)=>{
   const v=scans.filter(x=>x?.index===i+1);

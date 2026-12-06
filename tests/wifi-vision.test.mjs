@@ -23,3 +23,14 @@ test('auto-fill prefers known SSID or a unique visible prefix and preserves manu
  assert.equal(addReadings({ssid:'측정 교사',channel:11,dbm:-72},[truncated],[]).ssid,'측정 교사');
  assert.equal(addReadings({ssid:'',channel:null,dbm:null},[truncated],[]).ssid,'EXAM-A…');
 });
+
+test('display strongest first without removing any readings or mutating the capture',async()=>{
+ const {strongestFirst}=await import('../docs/wifi-vision.mjs');
+ const input=Array.from({length:24},(_,i)=>({ssid:'AP-'+i,dbm:i===2||i===4?null:-90+i}));
+ input.push({ssid:'same strength',dbm:-67});
+ const out=strongestFirst(input);
+ assert.equal(out.length,input.length);
+ assert.deepEqual(out.slice(0,2).map(a=>a.ssid),['AP-23','same strength']);
+ assert.deepEqual(out.slice(-2).map(a=>a.ssid),['AP-2','AP-4']);
+ assert.equal(input[0].ssid,'AP-0');
+});
