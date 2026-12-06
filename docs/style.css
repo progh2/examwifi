@@ -63,3 +63,16 @@
 .record-bands .shot{height:clamp(142px,19vw,245px)}
 .record-bands .shot img{max-height:100%;max-width:100%;object-fit:contain}
 .record-bands .shot a{display:flex;height:100%;align-items:center;justify-content:center}
+
+.exam-editor{border:1px solid #d2e4ee;border-radius:13px;padding:12px;background:#f8fbfd}
+.exam-editor summary{font-weight:700;cursor:pointer;color:#214960}
+.exam-editor .three{margin:12px 0 8px;gap:8px}
+.exam-editor input{width:100%;min-width:0}
+.exam-tile{display:flex;flex-wrap:wrap;gap:2px 9px;overflow-wrap:anywhere;min-width:0;color:#214960}
+.exam-tile b{color:#134b68}.exam-tile small{color:#385b70}
+.plan-import{margin-bottom:14px}.plan-import h2,.plan-import p{margin:0}
+.plan-preview{margin-top:8px;border:1px solid #cbe3e8;border-radius:13px;padding:12px}
+.plan-preview h3{margin:0 0 8px}
+.plan-preview p{margin:0 0 8px;overflow-wrap:anywhere}
+.plan-preview ul{list-style:none;padding:0;margin:0 0 10px;max-height:19rem;overflow:auto}
+.plan-preview li{padding:7px 0;border-bottom:1px solid #e0ebf1;display:grid;gap:2px;overflow-wrap:anywhere}

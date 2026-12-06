@@ -54,7 +54,7 @@ with sync_playwright() as p:
       };
     }"""))
     page.goto(base)
-    page.get_by_role("button",name="AI 설정").click()
+    page.get_by_role("button",name="설정",exact=True).click()
     key=page.locator("[name=key]")
     key.fill("bad-key")
     page.get_by_role("button",name="모델 불러오기").click()

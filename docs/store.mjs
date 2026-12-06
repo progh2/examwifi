@@ -1,10 +1,39 @@
+import {canonical} from './exam-plan.mjs?v=20261206d';
 const disk = () => new Promise((ok,no)=>{const r=indexedDB.open('exam-wifi-demo-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
 async function local(key, value, write=false) {
  const db=await disk();try{return await new Promise((ok,no)=>{const tx=db.transaction('data',write?'readwrite':'readonly'),o=tx.objectStore('data'),r=write?(value===undefined?o.delete(key):o.put(value,key)):o.get(key);tx.oncomplete=()=>ok(r.result);tx.onerror=()=>no(tx.error);tx.onabort=()=>no(tx.error||Error('저장 취소'));});}finally{db.close();}
 }
+async function demoApply(ops){
+ if(!ops.length)return;
+ const db=await disk();try{await new Promise((ok,no)=>{
+  const tx=db.transaction('data','readwrite'),o=tx.objectStore('data'),groups=new Map();
+  for(const op of ops){if(!groups.has(op.collection))groups.set(op.collection,[]);groups.get(op.collection).push(op);}
+  const lists=new Map();let failure;
+  tx.oncomplete=()=>ok();
+  tx.onabort=tx.onerror=()=>no(failure??tx.error??Error('저장하지 못했어요.'));
+  for(const [collection] of groups){
+   const req=o.get(collection);
+   req.onsuccess=()=>{
+    lists.set(collection,req.result??[]);
+    if(lists.size!==groups.size)return;
+    try{
+     for(const [c,changes] of groups){
+      let all=lists.get(c);
+      for(const {row,before} of changes){
+       if(canonical(all.find(x=>x.id===row.id)??null)!==canonical(before))throw Error('다른 탭에서 먼저 변경했어요. 새로고침 후 다시 확인해 주세요.');
+       all=[...all.filter(x=>x.id!==row.id),row];
+      }
+      o.put(all,c);
+     }
+    }catch(err){failure=err;tx.abort();}
+   };
+  }
+ });}finally{db.close();}
+}
 export function demoStore() {
  return {demo:true,user:{email:'이 기기에서만 저장'},
  list:async c=>await local(c)||[],save:async(c,row,expect)=>{const all=await local(c)||[],old=all.find(a=>a.id===row.id);if(expect!==undefined&&(old?.rev??0)!==expect)throw Error('다른 탭에서 수정됐어요. 다시 열어 주세요.');await local(c,[...all.filter(a=>a.id!==row.id),row],true);},
+ applyPlan:demoApply,
  get:local,upload:(path,file)=>local(path,file,true),remove:path=>local(path,undefined,true),logout:async()=>{},};
 }
 export async function cloudStore(config,region) {
@@ -19,6 +48,15 @@ export async function cloudStore(config,region) {
  onUser:callback=>h.onAuthStateChanged(auth,async user=>{try{callback(user,await access(user));}catch(err){callback(user,false,err);}}),
  login:()=>h.signInWithPopup(auth,popup),logout:()=>h.signOut(auth),
  list:getList,
+ applyPlan:ops=>f.runTransaction(db,async tx=>{
+   const refs=ops.map(({collection,row})=>f.doc(db,collection,row.id));
+   const have=await Promise.all(refs.map(ref=>tx.get(ref)));
+   for(let i=0;i<ops.length;i++){
+    const actual=have[i].exists()?{...have[i].data(),id:have[i].id}:null;
+    if(canonical(actual)!==canonical(ops[i].before))throw Error('다른 사람이 먼저 변경했어요. 새로고침하고 미리보기를 다시 확인해 주세요.');
+   }
+   for(let i=0;i<ops.length;i++){const {id,...data}=ops[i].row;tx.set(refs[i],data);}
+ }),
  save:async(c,row,expect)=>{
    const {id,...data}=row, ref=f.doc(db,c,id);
    if(expect===undefined)return f.setDoc(ref,data);

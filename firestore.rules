@@ -73,6 +73,20 @@ service cloud.firestore {
   }
   match /rooms/{key} { allow read: if staff(); allow create, update: if staff() && roomOK(); }
   match /sessions/{key} { allow read: if staff(); allow create, update: if staff() && sessionOK(); }
+  match /examAssignments/{key} {
+    function assignmentOK() {
+      let v=request.resource.data;
+      return v.keys().hasOnly(['roomId','sessionId','subject','chief','assistant'])
+        && v.roomId is string && v.roomId.matches('[a-f0-9-]{36}')
+        && v.sessionId is string && v.sessionId.matches('[a-f0-9-]{36}')
+        && key==v.sessionId+'_'+v.roomId
+        && v.subject is string && v.subject.size()<=80
+        && v.chief is string && v.chief.size()<=80
+        && v.assistant is string && v.assistant.size()<=80;
+    }
+    allow read: if staff();
+    allow create, update: if staff() && assignmentOK();
+  }
   match /checks/{key} {
     allow read: if staff();
     allow create: if staff() && checkOK(key) && request.resource.data.rev==1;
