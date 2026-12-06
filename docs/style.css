@@ -53,7 +53,6 @@
 .ai-readings ul{list-style:none;padding:0;display:grid;gap:6px}
 .ai-readings li{border-radius:9px;background:#fff;padding:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .ai-readings li>span{min-width:0;overflow-wrap:anywhere}
-.ai-readings button{flex:none;padding:5px 8px;font-size:.8rem}
 .reading-values{display:block;color:#3c5a70}.read-cut{color:#875500;background:#fff2cf;border-radius:5px;padding:2px 5px}
 .analysis-report{padding:16px;min-width:0}
 .analysis-summary{margin:8px 0 12px;padding:12px;background:#e9f4f7;border-radius:10px;font-weight:700;overflow-wrap:anywhere}
@@ -80,3 +79,5 @@
 .record-save-status{padding:9px 12px;border-radius:10px;border:1px solid #b5d0df;background:#eaf5fb;color:#16384f;font-weight:600;overflow-wrap:anywhere}
 .record-save-status[data-kind=error]{border-color:#eeb5ad;background:#fff1eb;color:#7f2118}
 .record-save-status[data-kind=success]{border-color:#a6d0b5;background:#edfaef;color:#235133}
+
+.representative{font-size:.87rem;margin:.25rem 0;overflow-wrap:anywhere}

@@ -1,6 +1,6 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
 import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes} from './core.mjs?v=20261206e';
-import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206e';
+import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206g';
 import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206e';
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
 import {cloudStore,demoStore} from './store.mjs?v=20261206f';
@@ -224,8 +224,12 @@ function roomForm(key){const r=idx(state.rooms,key)??{};show(frame(r.id?'시험�
 function sessionForm(key,bulk=false){const s=idx(state.sessions,key)??{};show(frame(bulk?'여러 교시 한 번에 등록':s.id?'교시 수정':'교시 추가','<form id="'+(bulk?'bulk-form':'session-form')+'" class="stack" data-key="'+e(s.id??'')+'" data-last-start="'+e(s.start||'09:00')+'"><div class="fields"><label>날짜<input type="date" name="date" required value="'+e(s.date||state.date)+'"></label><label>구분<select name="kind">'+option('exam','고사',s.kind)+option('test','테스트',s.kind)+'</select></label></div>'+
  (bulk?'<label>교시,시작,종료 · 종료를 비우면 50분 자동 추가<textarea name="periods" rows="5" required placeholder="1교시,09:00&#10;2교시,10:05,10:55"></textarea></label>':'<label>교시 / 점검 이름<input name="title" required maxlength="70" placeholder="예: 1교시" value="'+e(s.title)+'"></label><div class="fields">'+timeField('start','시작',s.start||'09:00')+timeField('end','종료',s.end||'09:50')+'</div><small class="time-help" aria-live="polite">5분 단위로 고르거나 0903처럼 직접 입력하세요.</small><label class="checkbox"><input type="checkbox" name="archived" '+(s.archived?'checked':'')+'> 현재 점검표에서 숨기기</label>')+
  '<div class="dialog-actions"><button class="primary">저장</button></div></form>'));}
-function readingsMarkup(k,items){
- return items?.length?'<div class="ai-readings"><strong>AI 판독값 · '+items.length+'개</strong><ul>'+map(items,(v,i)=>'<li><span><b>'+e(v.ssid||'SSID 판독 불가')+'</b>'+(v.truncated?' <small class="read-cut">일부만 판독</small>':'')+'<small class="reading-values">채널 '+e(v.channel??'—')+' · '+e(v.dbm==null?'신호 —':v.dbm+' dBm')+'</small></span><button type="button" data-action="use-reading" data-key="'+k+'" data-index="'+i+'" aria-label="'+e((v.ssid||'판독값')+' 대표 입력에 사용')+'">입력에 사용</button></li>')+'</ul></div>':'';
+function readingsMarkup(items){
+ return items?.length?'<div class="ai-readings"><strong>자동 판독 · '+items.length+'개</strong><ul>'+map(items,v=>'<li><span><b>'+e(v.ssid||'SSID 판독 불가')+'</b>'+(v.truncated?' <small class="read-cut">일부만 판독</small>':'')+'<small class="reading-values">채널 '+e(v.channel??'—')+' · '+e(v.dbm==null?'신호 —':v.dbm+' dBm')+'</small></span></li>')+'</ul></div>':'';
+}
+function representativeText(data,hasReadings,hasExpected){
+ const parts=[data.ssid,data.channel!=null?'채널 '+data.channel:'',data.dbm!=null?data.dbm+' dBm':''].filter(Boolean);
+ return parts.length?'비교용 대표값: '+parts.join(' · '):hasReadings&&hasExpected?'등록한 기준 SSID는 판독되지 않았어요. 아래 판독값은 모두 저장돼요.':'자동 판독값이 없으면 사진을 판독하거나, 필요할 때만 직접 입력하세요.';
 }
 function analysisCard(ai){
  if(!ai)return '';
@@ -296,10 +300,11 @@ function setPrimary(k,v){
  f.elements['db'+k].value=v.dbm??'';
 }
 function updateReadingsUI(k,items){
+ const c=body.querySelector('[data-representative="'+k+'"]'), form=body.querySelector('#record-form');
+ if(c&&form)c.textContent=representativeText({ssid:form.elements['ssid'+k].value,channel:form.elements['ch'+k].value||null,dbm:form.elements['db'+k].value||null},!!items.length,!!expectedFor(editing.r,k).length);
  const block=body.querySelector('[data-readings="'+k+'"]');
  if(!block)return;
- block.innerHTML=readingsMarkup(k,items);
- if(items.length)block.closest('details').open=true;
+ block.innerHTML=readingsMarkup(items);
 }
 function applyBatch(){
  const tag=editing,batch=tag?.batch;if(!batch?.length)return;
@@ -312,14 +317,11 @@ function applyBatch(){
   const k=x.band,blob=x.blob??x.file;tag.batchFiles.set(k,blob);
   f.elements['file'+k].value='';assignPreview(k,blob);
   const readings=x.scan?.band===k&&x.scan?.state!=='unclear'?(x.scan?.readings??[]):[];
-  tag.readings.set(k,readings);updateReadingsUI(k,readings);
+  tag.readings.set(k,readings);
   if(!f.elements['ssid'+k].value&&!f.elements['ch'+k].value&&!f.elements['db'+k].value)setPrimary(k,automaticReading(readings,expectedFor(tag.r,k)));
+  updateReadingsUI(k,readings);
  }
  tag.batch=[];tag.dirty=true;updateBatchUI('사진을 대역별로 배치했어요. 확인 후 기록 저장을 누르세요.');
-}
-function useReading(k,i){
- const rows=editing?.readings.get(k)??editing?.row?.bands?.[k]?.readings??[];
- if(rows[i]){setPrimary(k,rows[i]);editing.dirty=true;say('대표 측정값에 넣었어요. 저장하면 반영돼요.');}
 }
 function saveStatus(text,kind='progress',focus=false){
  const box=body.querySelector('#record-save-status');
@@ -352,8 +354,8 @@ function recordForm(sid,rid){
  return '<section class="band" id="band-'+k+'"><div class="section-title"><h3>'+label+'</h3><span class="badge '+(b.path?'ok':'')+'">'+(b.path?'사진 등록됨':'사진 없음')+'</span></div><div class="shot" data-shot="'+k+'">'+(b.path?'사진 불러오는 중…':'WiFi Analyzer 화면')+'</div><label class="upload-control"><span>'+(b.path?'사진 바꾸기':'사진 선택')+'</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label="'+label+' 스크린샷 선택" name="file'+k+'" data-file="'+k+'"></label>'+
  (b.path?'<label class="checkbox"><input type="checkbox" name="remove'+k+'"> 기존 사진 제거</label>':'')+
  '<label>관측 상태<select name="vis'+k+'">'+option('unknown','아직 확인 안 함',b.visibility)+option('visible','관측됨',b.visibility)+option('absent','지정 SSID 미검출',b.visibility)+option('not_applicable','해당 대역 미사용',b.visibility)+'</select></label>'+
- '<details class="measure" '+(b.ssid||b.dbm!=null||b.channel!=null||b.readings?.length?'open':'')+'><summary>SSID · 채널 · 신호 입력</summary><div class="measure-fields"><label>관측 SSID<input name="ssid'+k+'" list="ls'+k+'" maxlength="80" value="'+e(b.ssid)+'" placeholder="'+e(ssids[0]||'선택 입력')+'"><datalist id="ls'+k+'">'+map(ssids,x=>option(x,x))+'</datalist></label>'+
- '<div class="fields"><label>채널<input name="ch'+k+'" type="number" min="1" max="233" step="1" value="'+e(b.channel)+'"></label><label>신호 (dBm)<input name="db'+k+'" type="number" min="-130" max="-1" step="1" value="'+e(b.dbm)+'"></label></div><small>기준 SSID: '+e(ssids.join(', ')||'없음')+'</small><div data-readings="'+k+'">'+readingsMarkup(k,b.readings)+'</div></div></details></section>';
+ '<p class="representative muted" data-representative="'+k+'">'+e(representativeText(b,!!b.readings?.length,!!ssids.length))+'</p><div data-readings="'+k+'">'+readingsMarkup(b.readings)+'</div><details class="measure"><summary>SSID · 채널 · 신호 수정 (선택)</summary><div class="measure-fields"><label>관측 SSID<input name="ssid'+k+'" list="ls'+k+'" maxlength="80" value="'+e(b.ssid)+'" placeholder="'+e(ssids[0]||'선택 입력')+'"><datalist id="ls'+k+'">'+map(ssids,x=>option(x,x))+'</datalist></label>'+
+ '<div class="fields"><label>채널<input name="ch'+k+'" type="number" min="1" max="233" step="1" value="'+e(b.channel)+'"></label><label>신호 (dBm)<input name="db'+k+'" type="number" min="-130" max="-1" step="1" value="'+e(b.dbm)+'"></label></div><small>기준 SSID: '+e(ssids.join(', ')||'없음')+'</small><small>자동 판독이 틀렸거나 사진이 없을 때만 써도 됩니다.</small></div></details></section>';
  })+'</div><label>점검 메모<textarea name="notes" maxlength="2500" placeholder="측정 위치, 체감 문제, 조치">'+e(row?.notes)+'</textarea></label>'+
  '<div aria-live="polite">'+map(notices,m=>'<div class="notice">⚠ '+e(m)+'</div>')+'</div>'+
  analysisCard(row?.ai)+
@@ -441,10 +443,10 @@ function exportCsv(){
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'use-reading':useReading(k,Number(b.dataset.index));break;case'cell':recordForm(k,b.dataset.room);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
+ switch(b.dataset.action){case'tab':importPreview=null;state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':resetAI();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'bulk':sessionForm(null,true);break;case'plan-template':downloadTemplate(k);break;case'plan-preview':planPreview();break;case'plan-apply':applyImport();break;case'save-exam':saveExam();break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'cell':recordForm(k,b.dataset.room);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':forgetAI();break;}
 });
 document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-'))return;editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
-document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-'))editing.dirty=true;if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
+document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-')){editing.dirty=true;const m=/^(?:ssid|ch|db)(24|5|6)$/.exec(x.name??'');if(m){const k=m[1];updateReadingsUI(k,editing.readings.get(k)??editing.row?.bands?.[k]?.readings??[]);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
 document.addEventListener('invalid',ev=>{
  const field=ev.target;if(!field.closest('#record-form'))return;
  const label=field.closest('label')?.textContent?.trim()??'입력값';

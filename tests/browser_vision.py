@@ -64,6 +64,12 @@ with sync_playwright() as p:
   expect(d.locator('[name="ch24"]')).to_have_value('6')
   expect(d.locator('[name="db24"]')).to_have_value('-63')
   expect(d.locator('#band-24').get_by_text('일부만 판독')).to_be_visible()
+  expect(d.get_by_role('button',name='입력에 사용',exact=True)).to_have_count(0)
+  expect(d.locator('#band-24 .representative')).to_contain_text('LAB-EX…')
+  expect(d.locator('[name="ssid24"]')).not_to_be_visible()
+  d.locator('#band-24 .measure summary').click()
+  expect(d.locator('[name="ssid24"]')).to_be_visible()
+  d.locator('#band-24 .measure summary').click()
   assert d.locator('.shot img').count()==3
   d.get_by_role('button',name='기록 저장',exact=True).click()
   expect(d.locator('#record-save-status')).to_contain_text('점검 기록 저장 실패')

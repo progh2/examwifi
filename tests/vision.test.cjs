@@ -2,7 +2,10 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {buildVision,runVision,reportFrom,normalizeScans,incomingImages}=require('../functions/vision.cjs');
 const scan=(index,band,state='observed',readings=[])=>({index,band,state,readings});
 const first={ssid:'School_EX…',channel:6,dbm:-61,truncated:true};
-const report={level:'normal',summary:'근거가 제한적이에요.',findings:['한 대역에서만 관측됐어요.'],deviceHints:['Samsung StickVacuum — 청소기 연결 설정용일 가능성.'],comparison:'비교 기록 없음.',actions:['같은 자리에서 재측정하세요.'],limitations:'연결 상태는 별도 확인.',scans:[scan(1,'6','empty'),scan(2,'24','observed',[first])]};
+const vacuum={ssid:'Samsung StickVacuum_ABC…',channel:6,dbm:-58,truncated:true};
+const hp={ssid:'DIRECT-A7-HP LaserJet…',channel:11,dbm:-65,truncated:true};
+const lg={ssid:'LGE_AC-AB…',channel:3,dbm:-78,truncated:true};
+const report={level:'normal',summary:'근거가 제한적이에요.',findings:['한 대역에서만 관측됐어요.'],deviceHints:['Samsung StickVacuum — 청소기 연결 설정용일 가능성.'],comparison:'비교 기록 없음.',actions:['같은 자리에서 재측정하세요.'],limitations:'연결 상태는 별도 확인.',scans:[scan(1,'6','empty'),scan(2,'24','observed',[first,vacuum,hp,lg])]};
 const args={provider:'anthropic',model:'claude-sonnet-5-5',apiKey:'mock-key-only',images:['test','test'],expectedBands:['6','24']};
 test('Sonnet schema response returns structured readings and a human report',async()=>{
  const out=await runVision(args,async(url,opt)=>{
@@ -12,10 +15,12 @@ test('Sonnet schema response returns structured readings and a human report',asy
   assert.equal(body.messages[0].content.filter(x=>x.type==='image').length,2);
   return {ok:true,json:async()=>({stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(report)}]})};
  });
- assert.deepEqual(out.readings,{'6':[],'24':[first]});
+ assert.deepEqual(out.readings,{'6':[],'24':[first,vacuum,hp,lg]});
  assert.ok(out.text.includes('[권장 조치]'));
  assert.ok(out.text.includes('[SSID로 추정되는 기기]'));
- assert.ok(out.text.includes('청소기 연결 설정용일 가능성'));
+ assert.ok(out.text.includes('무선청소기의 초기 연결 설정용'));
+ assert.ok(out.text.includes('DIRECT-A7-HP LaserJet… — HP 프린터의 Wi-Fi Direct'));
+ assert.ok(out.text.includes('LGE_AC-AB… — LG 에어컨'));
  assert.ok(!out.text.includes('{"level"'));
 });
 test('Never return raw or cut off Claude/OpenAI output as a report',async()=>{
