@@ -76,3 +76,7 @@
 .plan-preview p{margin:0 0 8px;overflow-wrap:anywhere}
 .plan-preview ul{list-style:none;padding:0;margin:0 0 10px;max-height:19rem;overflow:auto}
 .plan-preview li{padding:7px 0;border-bottom:1px solid #e0ebf1;display:grid;gap:2px;overflow-wrap:anywhere}
+
+.record-save-status{padding:9px 12px;border-radius:10px;border:1px solid #b5d0df;background:#eaf5fb;color:#16384f;font-weight:600;overflow-wrap:anywhere}
+.record-save-status[data-kind=error]{border-color:#eeb5ad;background:#fff1eb;color:#7f2118}
+.record-save-status[data-kind=success]{border-color:#a6d0b5;background:#edfaef;color:#235133}

@@ -35,7 +35,7 @@ with sync_playwright() as p:
  page.locator("[name=db24]").fill("-60")
  page.locator("[name=ch24]").fill("1")
  page.get_by_role("button",name="기록 저장").click()
- expect(page.get_by_text("점검 기록을 저장했어요.")).to_be_visible()
+ expect(page.locator("#record-save-status")).to_have_text("점검 기록을 저장했어요.")
  page.locator("dialog").get_by_role("button",name="닫기",exact=True).last.click()
  page.locator(".group").filter(has_text="2교시").get_by_role("button",name="3고사실",exact=False).click()
  for k in ("24","5","6"):

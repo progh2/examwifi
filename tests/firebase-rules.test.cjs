@@ -29,6 +29,22 @@ const {ref,uploadBytes,getBytes}=require('firebase/storage');
   await assertFails(setDoc(r,{...sensed,bands:{...sensed.bands,24:{...sensed.bands[24],readings:[{...detected,dbm:100}]}}}));
   await assertFails(setDoc(r,{...sensed,bands:{...sensed.bands,24:{...sensed.bands[24],readings:Array(9).fill(detected)}}}));
   await assertSucceeds(setDoc(r,sensed));
+  const allBands=Object.fromEntries(['24','5','6'].map((band,i)=>[band,{
+   ...empty,visibility:'visible',path:path.replace('/24/','/'+band+'/'),
+   readings:Array.from({length:8},(_,j)=>({...detected,ssid:'MOCK-'+band+'-'+j+'…',channel:1+j+i,dbm:-60-j}))
+  }]));
+  const heavy={...sensed,bands:allBands,rev:3};
+  const {packCheck,unpackCheck}=await import('../docs/record-readings.mjs');
+  const packed=packCheck(heavy);
+  await assertSucceeds(setDoc(r,packed));
+  assert.deepEqual(unpackCheck((await getDoc(r)).data()),heavy);
+  const withJSON=v=>({...packed,rev:4,bands:{...packed.bands,24:{...packed.bands[24],readingsJson:v}}});
+  await assertFails(setDoc(r,withJSON('not an array')));
+  await assertFails(setDoc(r,withJSON('['+'x'.repeat(6200)+']')));
+  await assertFails(setDoc(doc(guest.firestore(),'checks',key),{...packed,rev:4}));
+
+  console.log('PASS: three photo paths and 24 validated AI readings in one save.');
+
   const assignment={roomId:room,sessionId:slot,subject:'예시 과목',chief:'예시 정감독',assistant:''};
   const a=doc(staff.firestore(),'examAssignments',key);
   await assertSucceeds(setDoc(a,assignment));

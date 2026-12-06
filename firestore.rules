@@ -43,7 +43,10 @@ service cloud.firestore {
       && (a.size()<=7 || readingOK(a[7]));
   }
   function bandOK(v,key,b) {
-    return v is map && v.keys().hasOnly(['path','visibility','ssid','channel','dbm','readings'])
+    return v is map && v.keys().hasOnly(['path','visibility','ssid','channel','dbm','readings','readingsJson'])
+      && (!v.keys().hasAny(['readingsJson']) || (!v.keys().hasAny(['readings'])
+        && v.readingsJson is string && v.readingsJson.size()<=6200
+        && v.readingsJson.matches('[[]([^\n\r]*)[]]')))
       && readingsOK(v.get('readings',[]))
       && v.path is string && (v.path=='' || v.path.matches('checks/'+key+'/'+b+'/[a-f0-9-]{36}[.]jpg'))
       && v.visibility in ['unknown','visible','absent','not_applicable'] && v.ssid is string && v.ssid.size()<=80

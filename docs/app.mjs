@@ -3,7 +3,7 @@ import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signal
 import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206e';
 import {parsePlan,compilePlan,templateText,planFields,canonical} from './exam-plan.mjs?v=20261206e';
 import {getAiPrefs,putAiPref} from './ai-preferences.mjs?v=20261206e';
-import {cloudStore,demoStore} from './store.mjs?v=20261206e';
+import {cloudStore,demoStore} from './store.mjs?v=20261206f';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',remember:false,models:[],modelStatus:'',rooms:[],sessions:[],checks:[],assignments:[],only:false};
 let store,user,allowed=false,busy=false,error='',toastTimer,editing,importPreview,activeUid='',keySlots={},urls=[];
@@ -321,6 +321,28 @@ function useReading(k,i){
  const rows=editing?.readings.get(k)??editing?.row?.bands?.[k]?.readings??[];
  if(rows[i]){setPrimary(k,rows[i]);editing.dirty=true;say('대표 측정값에 넣었어요. 저장하면 반영돼요.');}
 }
+function saveStatus(text,kind='progress',focus=false){
+ const box=body.querySelector('#record-save-status');
+ if(!box)return;
+ box.textContent=text;box.hidden=!text;box.dataset.kind=kind;
+ if(focus&&text){box.focus({preventScroll:true});box.scrollIntoView({block:'nearest'});}
+}
+function readableSaveError(phase,err){
+ const code=String(err?.code??'').replace(/^(firestore|storage)\//,'');
+ const codes={
+  unauthorized:'사진 저장 권한을 확인하지 못했어요.',
+  unauthenticated:'로그인이 만료됐어요.',
+  'permission-denied':'서버에서 기록 저장을 거부했어요.',
+  'retry-limit-exceeded':'연결 시간이 초과됐어요.',
+  unavailable:'네트워크에서 서버에 연결하지 못했어요.',
+  'deadline-exceeded':'서버 응답 시간이 초과됐어요.',
+  'invalid-argument':'기록 형식이 맞지 않아요.',
+  'revision-conflict':'다른 사람이 먼저 수정했어요. 기존 내용은 바꾸지 않았어요.',
+ };
+ const msg=Object.hasOwn(codes,code)?codes[code]:code?'서버 오류가 발생했어요.':message(err);
+ const visibleCode=/^[a-z0-9-]{1,48}$/.test(code)?' ('+code+')':'';
+ return phase+' 실패: '+msg+visibleCode;
+}
 function recordForm(sid,rid){
  const s=idx(state.sessions,sid),r=idx(state.rooms,rid);if(!s||!r)return;
  const {row,prev,notices}=found(s,r);const assignment=examFor(s,r);const old=prev?idx(state.sessions,prev.sessionId):null;const roomOrder=selected();const nextRoom=roomOrder[roomOrder.findIndex(x=>x.id===r.id)+1]??null;
@@ -335,30 +357,65 @@ function recordForm(sid,rid){
  })+'</div><label>점검 메모<textarea name="notes" maxlength="2500" placeholder="측정 위치, 체감 문제, 조치">'+e(row?.notes)+'</textarea></label>'+
  '<div aria-live="polite">'+map(notices,m=>'<div class="notice">⚠ '+e(m)+'</div>')+'</div>'+
  analysisCard(row?.ai)+
- '<small>이미지나 입력값을 변경했다면 먼저 저장하세요. 미검출은 측정 기기와 위치에 따라 달라질 수 있어요.</small><div class="dialog-actions record-actions"><button type="button" data-action="close">닫기</button><button class="primary" value="stay">기록 저장</button>'+(nextRoom?'<button value="next" title="'+e(nextRoom.name)+'">저장 후 다음 실</button>':'')+'<button type="button" data-action="analyze" '+(demo||!aiEnabled||!row?.bands||!Object.values(row.bands).some(x=>x.path)?'disabled':'')+'>저장된 기록 AI 분석</button></div></form>'));
- editing={s,r,row,prev,nextRoom,assignment,saving:false,dirty:false,picked:new Set(),batch:[],batchFiles:new Map(),readings:new Map()};for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
+ '<small>이미지나 입력값을 변경했다면 먼저 저장하세요. 미검출은 측정 기기와 위치에 따라 달라질 수 있어요.</small><div id="record-save-status" class="record-save-status" role="status" aria-live="polite" tabindex="-1" hidden></div><div class="dialog-actions record-actions"><button type="button" data-action="close">닫기</button><button class="primary" value="stay">기록 저장</button>'+(nextRoom?'<button value="next" title="'+e(nextRoom.name)+'">저장 후 다음 실</button>':'')+'<button type="button" data-action="analyze" '+(demo||!aiEnabled||!row?.bands||!Object.values(row.bands).some(x=>x.path)?'disabled':'')+'>저장된 기록 AI 분석</button></div></form>'));
+ editing={s,r,row,prev,nextRoom,assignment,saving:false,dirty:false,picked:new Set(),batch:[],batchFiles:new Map(),readings:new Map(),uploaded:new Map()};for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
 }
 async function photo(path,k,tag){try{const blob=await store.get(path);if(!blob)throw Error('사진 없음');if(editing!==tag||tag.picked?.has(k))return;preview(blob,k);}catch{if(editing===tag)body.querySelector('[data-shot="'+k+'"]').textContent='사진을 불러오지 못했어요';}}
 function preview(blob,k){const url=URL.createObjectURL(blob);urls.push(url);const shot=body.querySelector('[data-shot="'+k+'"]');if(shot)shot.innerHTML='<a target="_blank" rel="noopener" href="'+url+'"><img alt="'+e(k)+'GHz 스크린샷 열기" src="'+url+'"></a>';}
 async function processImage(file,max=4*1024*1024){if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('PNG, JPG, WebP 스크린샷을 선택해 주세요.');if(file.size>16*1024*1024)throw Error('원본은 16MB 이하로 올려 주세요.');const img=await createImageBitmap(file);try{const p=Math.min(1,1900/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*p));c.height=Math.max(1,Math.round(img.height*p));const ctx=c.getContext('2d',{alpha:false});ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);let out=await new Promise(res=>c.toBlob(res,'image/jpeg',.92));if(out?.size>=max)out=await new Promise(res=>c.toBlob(res,'image/jpeg',.80));if(!out||out.size>=max)throw Error('사진 최적화에 실패했어요.');return out;}finally{img.close();}}
 async function commitRecord(form){
- if(editing.batch.length)throw Error('선택한 사진은 대역을 확인한 뒤 배치해 주세요.');
- const {s,r,row}=editing, f=new FormData(form), check=cellId(s.id,r.id), now=new Date().toISOString(), uid=user?.uid||'demo',put=[],clean=[],bs={};
- try{for(const [k] of bands){const old=row?.bands?.[k]??{},batchFile=editing.batchFiles.get(k),file=batchFile??f.get('file'+k),remove=f.has('remove'+k);let path=old.path??'',visibility=f.get('vis'+k);
- if(file?.size&&!remove){const blob=batchFile?.type==='image/jpeg'&&!(batchFile instanceof File)?batchFile:await processImage(file),newPath='checks/'+check+'/'+k+'/'+id()+'.jpg';await store.upload(newPath,blob);put.push(newPath);if(path)clean.push(path);path=newPath;if(visibility==='unknown'&&(!batchFile||editing.readings.get(k)?.length))visibility='visible';}
- else if(remove&&path){clean.push(path);path='';}
- const db=f.get('db'+k), ch=f.get('ch'+k);bs[k]={path,visibility,ssid:String(f.get('ssid'+k)||'').trim(),channel:ch?Number(ch):null,dbm:db?Number(db):null};
- const reads=remove?undefined:editing.readings.has(k)?editing.readings.get(k):file?.size?undefined:old.readings;
- if(reads?.length)bs[k].readings=reads;
+ const tag=editing;
+ if(!tag)return;
+ if(tag.batch.length)throw Error('선택한 사진은 대역을 확인한 뒤 배치해 주세요.');
+ const {s,r,row}=tag, f=new FormData(form), check=cellId(s.id,r.id), now=new Date().toISOString(), uid=user?.uid||'demo',clean=[],bs={};
+ const inputs=bands.map(([k,label])=>({k,label,file:tag.batchFiles.get(k)??form.elements['file'+k].files?.[0],batch:tag.batchFiles.has(k),remove:f.has('remove'+k)}));
+ const assignment=examValues(form,tag),changeExam=assignment&&canonical(assignment)!==canonical(tag.assignment);
+ const count=inputs.filter(p=>p.file?.size&&!p.remove).length;
+ let phase='저장 준비',n=0;
+ try{
+  for(const {k,label,file,batch,remove} of inputs){
+   const old=row?.bands?.[k]??{};let path=old.path??'',visibility=f.get('vis'+k);
+   if(file?.size&&!remove){
+    phase=label+' 사진 업로드';saveStatus('사진 '+(++n)+'/'+count+' 업로드 중 · '+label);
+    let saved=tag.uploaded.get(k);
+    if(saved?.file!==file){
+     const blob=batch&&file.type==='image/jpeg'&&!(file instanceof File)?file:await processImage(file);
+     const newPath='checks/'+check+'/'+k+'/'+id()+'.jpg';
+     await store.upload(newPath,blob);
+     tag.uploaded.set(k,{file,path:newPath});saved=tag.uploaded.get(k);
+    }
+    if(path&&path!==saved.path)clean.push(path);
+    path=saved.path;if(visibility==='unknown'&&(!batch||tag.readings.get(k)?.length))visibility='visible';
+   }else if(remove&&path){clean.push(path);path='';}
+   const db=f.get('db'+k),ch=f.get('ch'+k);
+   bs[k]={path,visibility,ssid:String(f.get('ssid'+k)||'').trim(),channel:ch?Number(ch):null,dbm:db?Number(db):null};
+   const reads=remove?undefined:tag.readings.has(k)?tag.readings.get(k):file?.size?undefined:old.readings;
+   if(reads?.length)bs[k].readings=reads;
+  }
+  const notes=String(f.get('notes')||'').trim();
+  const keepAi=canonical(bs)===canonical(row?.bands)&&notes===(row?.notes??'');
+  const data={id:check,roomId:r.id,sessionId:s.id,bands:bs,notes,ai:keepAi?(row?.ai??null):null,rev:(row?.rev??0)+1,updatedAt:now,updatedBy:uid};
+  phase='점검 기록 저장';saveStatus(count?'사진 업로드 완료 · 점검 기록 저장 중…':'점검 기록 저장 중…');
+  try {
+   if(changeExam)await store.applyPlan([{collection:'checks',before:row??null,row:data},{collection:'examAssignments',before:tag.assignment,row:assignment}]);
+   else await store.save('checks',data,row?.rev??0);
+  }catch(err){
+   // A transport error may arrive after a commit. Verify with the server before
+   // treating the write as failed; never delete newly uploaded photos on doubt.
+   const confirmable=['unavailable','deadline-exceeded','unknown','aborted','revision-conflict'].includes(err?.code);
+   const confirmed=confirmable&&store.getCheck?await store.getCheck(check).catch(()=>null):null;
+   if(canonical(confirmed)!==canonical(data))throw err;
+  }
+  if(changeExam)rememberExam(tag,assignment);
+  state.checks=[...state.checks.filter(x=>x.id!==check),data];
+  const used=new Set(Object.values(bs).map(b=>b.path));
+  void Promise.allSettled([...new Set(clean)].filter(x=>!used.has(x)).map(p=>store.remove(p)));
+  return data;
+ }catch(err){
+  // Keep staged files in this dialog. A retry reuses successful uploads; the
+  // previously saved photos are only removed after the record write succeeds.
+  throw Error(readableSaveError(phase,err));
  }
- const notes=String(f.get('notes')||'').trim();
- const keepAi=JSON.stringify(bs)===JSON.stringify(row?.bands)&&notes===(row?.notes??'');
- const data={id:check,roomId:r.id,sessionId:s.id,bands:bs,notes,ai:keepAi?(row?.ai??null):null,rev:(row?.rev??0)+1,updatedAt:now,updatedBy:uid};
- const assignment=examValues(form,editing);
- if(assignment&&canonical(assignment)!==canonical(editing.assignment)){
-  await store.applyPlan([{collection:'checks',before:row??null,row:data},{collection:'examAssignments',before:editing.assignment,row:assignment}]);rememberExam(editing,assignment);
- }else await store.save('checks',data,row?.rev??0);state.checks=[...state.checks.filter(x=>x.id!==check),data];for(const p of clean)await store.remove(p).catch(()=>{});return data;
- }catch(err){for(const p of put)await store.remove(p).catch(()=>{});throw err;}
 }
 async function analyze(){
  if(!editing||busy||!aiEnabled||demo)return;
@@ -388,11 +445,23 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]'
 });
 document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='plan-file')planFile(x);if(['day','savedDay','scheduleDay','scheduleSavedDay'].includes(x.id)){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)selectAIProvider(x.value);render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){if(x.name?.startsWith('exam-'))return;editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.id==='plan-input'){importPreview=null;document.querySelector('#plan-result').textContent='';}if(x.closest('#record-form')&&editing&&!x.name?.startsWith('exam-'))editing.dirty=true;if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
+document.addEventListener('invalid',ev=>{
+ const field=ev.target;if(!field.closest('#record-form'))return;
+ const label=field.closest('label')?.textContent?.trim()??'입력값';
+ saveStatus(label+'을 확인해 주세요. '+field.validationMessage,'error',false);
+},true);
 document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-form')&&f.id!=='ai-settings')return;ev.preventDefault();const a=new FormData(f), k=f.dataset.key, goNext=ev.submitter?.value==='next';
  work(async()=>{
  if(f.id==='room-form'){const name=String(a.get('name')).trim();if(!name)throw Error('시험실 이름을 입력하세요.');const r={id:k||id(),name,ssids:split(a.get('ssids')),ssidsByBand:Object.fromEntries(bands.map(([b])=>[b,split(a.get('ssid'+b))])),archived:a.has('archived')};await store.save('rooms',r);dialog.close();await reload();say('시험실을 저장했어요.');}
  if(f.id==='session-form'||f.id==='bulk-form'){const date=a.get('date'),kind=a.get('kind'),list=f.id==='bulk-form'?periods(a.get('periods')):[{title:String(a.get('title')).trim(),start:normalizeTime(a.get('start')),end:normalizeTime(a.get('end'))}];for(const s of list){const p=sessionProblem(date,s.start,s.end);if(!s.title||p)throw Error(p||'교시 이름을 입력하세요.');}if(new Set(list.map(s=>s.title+'|'+s.start)).size!==list.length)throw Error('같은 교시가 두 번 입력됐어요.');for(const s of list){if(state.sessions.some(x=>x.id!==k&&!x.archived&&x.date===date&&x.title===s.title&&x.start===s.start))throw Error('이미 같은 이름과 시작 시간의 교시가 있어요.');}for(const s of list)await store.save('sessions',{...s,id:k||id(),date,kind,archived:a.has('archived')});state.date=date;dialog.close();await reload();say('교시를 저장했어요.');}
- if(f.id==='record-form'){const {s,r,nextRoom}=editing;await commitRecord(f);render();recordForm(s.id,goNext&&nextRoom?nextRoom.id:r.id);dialog.scrollTop=0;say('점검 기록을 저장했어요.');}
+ if(f.id==='record-form'){
+  const {s,r,nextRoom}=editing;
+  const fields=[...f.querySelectorAll('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];
+  try{const saving=commitRecord(f);for(const field of fields)field.disabled=true;await saving;}
+  catch(err){saveStatus(message(err),'error',true);throw err;}
+  finally{for(const field of fields)field.disabled=false;}
+  render();recordForm(s.id,goNext&&nextRoom?nextRoom.id:r.id);dialog.scrollTop=0;saveStatus('점검 기록을 저장했어요.','success');say('점검 기록을 저장했어요.');
+ }
  if(f.id==='ai-settings'){
   if(demo)throw Error('데모에서는 API 키를 보관하지 않아요.');
   const provider=String(a.get('provider')),model=String(a.get('model')).trim(),key=String(a.get('key')).trim()||state.key;
