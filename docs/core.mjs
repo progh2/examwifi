@@ -11,6 +11,7 @@ export function previous(rows,sessions,session,roomId) {
   return rows.filter(r=>r.roomId===roomId && by.has(r.sessionId) && compareKey(by.get(r.sessionId))<before && Object.values(r.bands??{}).some(x=>x.path||x.dbm!==null&&x.dbm!==undefined))
     .sort((a,b)=>compareKey(by.get(b.sessionId)).localeCompare(compareKey(by.get(a.sessionId))))[0] || null;
 }
+const partialSSID=b=>!!b?.ssid&&(/(?:…|\.{3})$/.test(b.ssid)||b.readings?.some(x=>x.ssid===b.ssid&&x.truncated));
 export function signals(row,prev,room) {
  if(!row) return [];
  const notices=[];
@@ -19,10 +20,10 @@ export function signals(row,prev,room) {
    const perBand=room.ssidsByBand?.[k];
    const expected=(perBand?.length?perBand:room.ssids??[]).filter(Boolean);
    if(now.visibility==='absent' && expected.length)notices.push(label+' : 지정 SSID 미검출로 기록됨');
-   if(now.ssid && expected.length && !expected.includes(now.ssid))notices.push(label+' : 지정 목록에 없는 SSID가 입력됨');
+   if(now.ssid && !partialSSID(now) && expected.length && !expected.includes(now.ssid))notices.push(label+' : 지정 목록에 없는 SSID가 입력됨');
    if(Number.isFinite(now.dbm) && now.dbm <= -75)notices.push(label+' : 수신 신호가 약한 편 ('+now.dbm+' dBm)');
-   if(now.ssid && old?.ssid===now.ssid && Number.isFinite(old.dbm) && Number.isFinite(now.dbm) && old.dbm-now.dbm>=10) notices.push(label+' : 직전 대비 신호 '+(old.dbm-now.dbm)+' dB 하락');
-   if(now.ssid && old?.ssid===now.ssid && now.channel && old.channel && String(now.channel)!==String(old.channel))notices.push(label+' : 채널 변경 '+old.channel+' → '+now.channel+' (정상 자동 전환일 수 있음)');
+   if(now.ssid && !partialSSID(now) && !partialSSID(old) && old?.ssid===now.ssid && Number.isFinite(old.dbm) && Number.isFinite(now.dbm) && old.dbm-now.dbm>=10) notices.push(label+' : 직전 대비 신호 '+(old.dbm-now.dbm)+' dB 하락');
+   if(now.ssid && !partialSSID(now) && !partialSSID(old) && old?.ssid===now.ssid && now.channel && old.channel && String(now.channel)!==String(old.channel))notices.push(label+' : 채널 변경 '+old.channel+' → '+now.channel+' (정상 자동 전환일 수 있음)');
  }
  return notices;
 }

@@ -28,6 +28,7 @@ export async function cloudStore(config,region) {
  get:path=>s.getBlob(s.ref(bucket,path),4*1024*1024),
  remove:path=>s.deleteObject(s.ref(bucket,path)),
  listModels:async args=>(await g.httpsCallable(fn,'listWifiModels',{timeout:28000})(args)).data,
+ scanBatch:async args=>(await g.httpsCallable(fn,'scanWifiBatch',{timeout:115000})(args)).data,
  analyze:async args=>(await g.httpsCallable(fn,'analyzeWifi',{timeout:115000})(args)).data
  };
 }

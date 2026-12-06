@@ -25,8 +25,26 @@ service cloud.firestore {
       && v.start is string && v.start.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
       && v.end is string && v.end.matches('([01][0-9]|2[0-3]):[0-5][0-9]') && v.archived is bool;
   }
+  function readingOK(v) {
+    return v is map && v.keys().hasOnly(['ssid','channel','dbm','truncated'])
+      && v.ssid is string && v.ssid.size()<=80 && v.truncated is bool
+      && (v.channel==null || (v.channel is int && v.channel>=1 && v.channel<=233))
+      && (v.dbm==null || (v.dbm is int && v.dbm>=-130 && v.dbm<=-1));
+  }
+  function readingsOK(a) {
+    return a is list && a.size()<=8
+      && (a.size()<=0 || readingOK(a[0]))
+      && (a.size()<=1 || readingOK(a[1]))
+      && (a.size()<=2 || readingOK(a[2]))
+      && (a.size()<=3 || readingOK(a[3]))
+      && (a.size()<=4 || readingOK(a[4]))
+      && (a.size()<=5 || readingOK(a[5]))
+      && (a.size()<=6 || readingOK(a[6]))
+      && (a.size()<=7 || readingOK(a[7]));
+  }
   function bandOK(v,key,b) {
-    return v is map && v.keys().hasOnly(['path','visibility','ssid','channel','dbm'])
+    return v is map && v.keys().hasOnly(['path','visibility','ssid','channel','dbm','readings'])
+      && readingsOK(v.get('readings',[]))
       && v.path is string && (v.path=='' || v.path.matches('checks/'+key+'/'+b+'/[a-f0-9-]{36}[.]jpg'))
       && v.visibility in ['unknown','visible','absent','not_applicable'] && v.ssid is string && v.ssid.size()<=80
       && (v.channel==null || (v.channel is int && v.channel>=1 && v.channel<=233))

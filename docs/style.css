@@ -36,3 +36,30 @@
 .time-picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .time-picks label,.time-manual{min-width:0;font-size:.84rem}.time-picks select,.time-manual input{width:100%;min-width:0}
 .time-manual{margin-top:6px}.time-help{margin:0}.settings [name=modelList]{max-width:100%}
+
+/* Wi-Fi Analyzer photos, structured results, and extracted measurements. */
+.batch-panel{border:1px solid #badcd7;border-radius:16px;background:#f1faf8;padding:14px;min-width:0}
+.batch-panel h3,.batch-panel p{margin:0}
+.batch-panel p,.batch-panel #batch-status{font-size:.9rem;color:#38586a;margin:8px 0}
+.batch-panel .upload-control{margin-top:8px}
+#batch-actions[hidden]{display:none}
+#batch-items{display:grid;gap:7px;margin:8px 0;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr))}
+.batch-item{display:flex;align-items:center;gap:10px;background:white;border:1px solid #d4e6e7;border-radius:10px;padding:8px;min-width:0}
+.batch-item img{width:50px;height:68px;object-fit:contain;background:#f3f7fa;border-radius:5px}
+.batch-item>div{flex:1;min-width:0}.batch-item b{display:block;font-size:.86rem;overflow-wrap:anywhere}
+.batch-item select{width:100%}
+#batch-actions{flex-wrap:wrap}
+.ai-readings{border-top:1px solid #d5e2e9;padding-top:10px;min-width:0}
+.ai-readings ul{list-style:none;padding:0;display:grid;gap:6px}
+.ai-readings li{border-radius:9px;background:#fff;padding:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.ai-readings li>span{min-width:0;overflow-wrap:anywhere}
+.ai-readings button{flex:none;padding:5px 8px;font-size:.8rem}
+.reading-values{display:block;color:#3c5a70}.read-cut{color:#875500;background:#fff2cf;border-radius:5px;padding:2px 5px}
+.analysis-report{padding:16px;min-width:0}
+.analysis-summary{margin:8px 0 12px;padding:12px;background:#e9f4f7;border-radius:10px;font-weight:700;overflow-wrap:anywhere}
+.report-section{padding:8px 0;border-top:1px solid #d5e4ed}
+.report-section h4,.report-section p{margin:0 0 6px;overflow-wrap:anywhere;white-space:pre-wrap}
+.report-section h4{color:#214960}
+.record-bands .shot{height:clamp(142px,19vw,245px)}
+.record-bands .shot img{max-height:100%;max-width:100%;object-fit:contain}
+.record-bands .shot a{display:flex;height:100%;align-items:center;justify-content:center}

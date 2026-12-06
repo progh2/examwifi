@@ -1,0 +1,76 @@
+"""Exercise synthetic screenshots and a mocked Firebase adapter, never school data."""
+import os
+from io import BytesIO
+from PIL import Image
+from playwright.sync_api import sync_playwright, expect
+base=os.getenv("DEMO_URL","http://127.0.0.1:8329/")
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.getenv("CHROMIUM","/usr/bin/chromium"),args=["--no-sandbox"])
+ for width in (393,800):
+  page=b.new_page(viewport={"width":width,"height":850},has_touch=True)
+  errors=[]
+  page.on("pageerror",lambda err:errors.append(str(err)))
+  page.on("dialog",lambda d:d.accept())
+  page.route("**/store.mjs?*",lambda route:route.fulfill(content_type="text/javascript",body=r"""
+  export const demoStore=()=>null;
+  export async function cloudStore(){
+   const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+   const room={id:'11111111-1111-4111-8111-111111111111',name:'테스트실',ssids:['LAB-EXAM'],ssidsByBand:{}};
+   const slot={id:'22222222-2222-4222-8222-222222222222',date:day,title:'1교시',kind:'test',start:'09:00',end:'09:50'};
+   const path='old-photo', images=new Map([[path,new Blob(['fake'],{type:'image/jpeg'})]]);
+   const id=slot.id+'_'+room.id, empty={path:'',visibility:'unknown',ssid:'',channel:null,dbm:null};
+   const old={level:'insufficient',model:'mock-sonnet',summary:'포맷 확인',text:'{"level":"insufficient","summary":"이전 화면 요약","text":"[2.4 GHz] 내용을 읽었어요.\\n[5 GHz] 중간까지'};
+   let rows=[{id,roomId:room.id,sessionId:slot.id,bands:{24:{...empty,path},5:empty,6:empty},notes:'',ai:old,rev:1}];
+   const read={ssid:'LAB-EX…',channel:6,dbm:-63,truncated:true};
+   return {
+    onUser:cb=>cb({uid:'fake',email:'test@example.test'},true),
+    list:async c=>({rooms:[room],sessions:[slot],checks:rows})[c],
+    save:async (c,row,rev)=>{if(c==='checks'){if(rows[0].rev!==rev)throw Error('revision');rows=[row];}},
+    get:async path=>images.get(path),upload:async(path,img)=>images.set(path,img),remove:async path=>images.delete(path),
+    scanBatch:async args=>{
+     if(args.images.length!==3||args.images.some(x=>!x.startsWith('/9j/')))throw Error('bad upload payload');
+     return {scans:[{index:1,band:'6',state:'empty',readings:[]},{index:2,band:'24',state:'observed',readings:[read,{ssid:'Another AP',channel:11,dbm:-77,truncated:false}]},{index:3,band:'5',state:'empty',readings:[]}]};
+    },
+    analyze:async args=>{
+     if(args.structuredVersion!==2)throw Error('missing format version');
+     return {level:'attention',summary:'5 GHz 관측 0건',text:'[대역별 판독]\n- 5 GHz에 표시된 네트워크 없음.\n\n[권장 조치]\n- 위치를 바꿔 재측정.',readings:{24:[read],5:[],6:[]}};
+    }
+   };
+  }"""))
+  page.goto(base)
+  page.get_by_role("button",name="AI 설정").click()
+  page.locator("[name=key]").fill("fake-key-for-mock-data")
+  page.get_by_role("button",name="현재 탭에 적용").click()
+  page.get_by_role("button",name="점검표").click()
+  page.get_by_role("button",name="테스트실",exact=False).click()
+  d=page.locator("dialog")
+  expect(d.locator(".analysis-summary")).to_have_text("이전 화면 요약")
+  expect(d.get_by_text("이전 분석이 중간에",exact=False)).to_be_visible()
+  assert '{"level"' not in d.locator(".analysis-report").inner_text()
+  images=[]
+  for name,color in [('out-of-order1.png','navy'),('out-of-order2.png','green'),('out-of-order3.png','gold')]:
+   stream=BytesIO();Image.new('RGB',(400,600),color).save(stream,format='PNG')
+   images.append({'name':name,'mimeType':'image/png','buffer':stream.getvalue()})
+  d.locator('[name="batch"]').set_input_files(images)
+  d.get_by_role('button',name='AI로 대역 판독').click()
+  for i,band in enumerate(('6','24','5')):
+   expect(d.locator(f'[data-batch-slot="{i}"]')).to_have_value(band)
+  d.get_by_role('button',name='확인한 사진 배치').click()
+  expect(d.locator('[name="ssid24"]')).to_have_value('LAB-EX…')
+  expect(d.locator('[name="ch24"]')).to_have_value('6')
+  expect(d.locator('[name="db24"]')).to_have_value('-63')
+  expect(d.locator('#band-24').get_by_text('일부만 판독')).to_be_visible()
+  assert d.locator('.shot img').count()==3
+  d.get_by_role('button',name='기록 저장',exact=True).click()
+  expect(d.locator('.shot img')).to_have_count(3)
+  expect(d.locator('#band-24 .ai-readings li')).to_have_count(2)
+  expect(d.locator('[name="ssid24"]')).to_have_value('LAB-EX…')
+  d.get_by_role('button',name='저장된 기록 AI 분석').click()
+  expect(d.locator('.analysis-summary')).to_have_text('5 GHz 관측 0건')
+  expect(d.get_by_role('heading',name='권장 조치')).to_be_visible()
+  expect(d.locator('[name="ssid24"]')).to_have_value('LAB-EX…')
+  assert d.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+  assert not errors,errors
+  page.close()
+ b.close()
+ print('PASS: phone/tablet, untidy legacy report, out-of-order photos, partial SSID/values, persistence, clean AI report.')

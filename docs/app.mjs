@@ -1,6 +1,7 @@
 import {firebaseConfig,functionsRegion,aiEnabled,defaultModels} from './config.mjs';
-import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes} from './core.mjs?v=20261206b';
-import {cloudStore,demoStore} from './store.mjs?v=20261206b';
+import {bands,id,esc as e,dateKST,cellId,statusLabels,compareKey,previous,signals,status,sessionProblem,periods,normalizeTime,defaultEndTime,timeHours,timeMinutes} from './core.mjs?v=20261206c';
+import {bandLabels,bandAssignments,automaticReading,addReadings,reportView} from './wifi-vision.mjs?v=20261206c';
+import {cloudStore,demoStore} from './store.mjs?v=20261206c';
 const app=document.querySelector('#app'), account=document.querySelector('#account'), dialog=document.querySelector('#dialog'), body=document.querySelector('#dialog-body'), toast=document.querySelector('#toast');
 const state={tab:'overview',date:dateKST(),provider:'openai',model:{...defaultModels},key:'',models:[],modelStatus:'',rooms:[],sessions:[],checks:[],only:false};
 let store,user,allowed=false,busy=false,error='',toastTimer,editing,urls=[];
@@ -104,32 +105,132 @@ function roomForm(key){const r=idx(state.rooms,key)??{};show(frame(r.id?'시험�
 function sessionForm(key,bulk=false){const s=idx(state.sessions,key)??{};show(frame(bulk?'여러 교시 한 번에 등록':s.id?'교시 수정':'교시 추가','<form id="'+(bulk?'bulk-form':'session-form')+'" class="stack" data-key="'+e(s.id??'')+'" data-last-start="'+e(s.start||'09:00')+'"><div class="fields"><label>날짜<input type="date" name="date" required value="'+e(s.date||state.date)+'"></label><label>구분<select name="kind">'+option('exam','고사',s.kind)+option('test','테스트',s.kind)+'</select></label></div>'+
  (bulk?'<label>교시,시작,종료 · 종료를 비우면 50분 자동 추가<textarea name="periods" rows="5" required placeholder="1교시,09:00&#10;2교시,10:05,10:55"></textarea></label>':'<label>교시 / 점검 이름<input name="title" required maxlength="70" placeholder="예: 1교시" value="'+e(s.title)+'"></label><div class="fields">'+timeField('start','시작',s.start||'09:00')+timeField('end','종료',s.end||'09:50')+'</div><small class="time-help" aria-live="polite">5분 단위로 고르거나 0903처럼 직접 입력하세요.</small><label class="checkbox"><input type="checkbox" name="archived" '+(s.archived?'checked':'')+'> 현재 점검표에서 숨기기</label>')+
  '<div class="dialog-actions"><button class="primary">저장</button></div></form>'));}
+function readingsMarkup(k,items){
+ return items?.length?'<div class="ai-readings"><strong>AI 판독값 · '+items.length+'개</strong><ul>'+map(items,(v,i)=>'<li><span><b>'+e(v.ssid||'SSID 판독 불가')+'</b>'+(v.truncated?' <small class="read-cut">일부만 판독</small>':'')+'<small class="reading-values">채널 '+e(v.channel??'—')+' · '+e(v.dbm==null?'신호 —':v.dbm+' dBm')+'</small></span><button type="button" data-action="use-reading" data-key="'+k+'" data-index="'+i+'" aria-label="'+e((v.ssid||'판독값')+' 대표 입력에 사용')+'">입력에 사용</button></li>')+'</ul></div>':'';
+}
+function analysisCard(ai){
+ if(!ai)return '';
+ const view=reportView(ai),bucket={normal:'특이사항 없음',attention:'확인 필요',insufficient:'판독 제한'};
+ return '<section class="card analysis-report"><div class="section-title"><strong>최근 AI 분석</strong><span class="badge '+(ai.level==='attention'?'attention':'')+'">'+e(bucket[ai.level])+'</span></div>'+
+  '<small>'+e(ai.model)+' · '+e(ai.at?.slice(0,10))+'</small><p class="analysis-summary">'+e(view.summary)+'</p>'+
+  (view.incomplete?'<p class="notice">이전 분석이 중간에 끝났어요. 남은 부분만 표시합니다. 전체 결과를 보려면 다시 분석해 주세요.</p>':'')+
+  map(view.sections,section=>'<section class="report-section"><h4>'+e(section.title)+'</h4>'+map(section.lines,line=>'<p>'+e(line)+'</p>')+'</section>')+'</section>';
+}
+function batchPanel(){
+ return '<section class="batch-panel"><div class="section-title"><h3>스크린샷 한 번에 등록</h3><small>최대 3장</small></div>'+
+ '<p>순서 상관없이 WiFi Analyzer 화면을 고르세요. AI가 선택된 탭을 읽어 대역을 제안합니다. 확인이 안 되는 사진은 직접 고를 수 있어요.</p>'+
+ '<label class="upload-control"><span>사진 여러 장 선택</span><input name="batch" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="사진 여러 장 선택"></label>'+
+ '<div id="batch-status" role="status"></div><div id="batch-items"></div><div class="row" id="batch-actions" hidden>'+
+ (demo||!aiEnabled?'':'<button type="button" data-action="scan-batch">AI로 대역 판독</button>')+
+ '<button class="primary" type="button" data-action="apply-batch">확인한 사진 배치</button></div></section>';
+}
+function expectedFor(room,k){return room.ssidsByBand?.[k]?.length?room.ssidsByBand[k]:(room.ssids??[]);}
+function assignPreview(k,blob){
+ const box=body.querySelector('#band-'+k);
+ if(!box)return;
+ editing.picked.add(k);preview(blob,k);
+ const tag=box.querySelector('.section-title .badge');tag.textContent='저장 대기';tag.classList.remove('ok');
+ const rm=box.querySelector('[name="remove'+k+'"]');if(rm)rm.checked=false;
+}
+function updateBatchUI(note=''){
+ const batch=editing?.batch??[], root=body.querySelector('#batch-items');
+ if(!root)return;
+ root.innerHTML=map(batch,(entry,i)=>'<div class="batch-item"><img src="'+entry.url+'" alt="선택 사진 '+(i+1)+'"><div><b>'+e(entry.file.name)+'</b>'+
+  '<label>사진 '+(i+1)+' 대역<select data-batch-slot="'+i+'">'+option('','대역 선택',entry.band)+map(bands,([k,l])=>option(k,l,entry.band))+'</select></label></div></div>');
+ body.querySelector('#batch-actions').hidden=!batch.length;
+ body.querySelector('#batch-status').textContent=note;
+}
+function pickBatch(input){
+ const files=Array.from(input.files??[]); input.value='';
+ if(!files.length)return;
+ if(files.length>3){say('한 번에 최대 3장까지 선택할 수 있어요.');return;}
+ const prior=editing.batch??[];
+ for(const entry of prior)URL.revokeObjectURL(entry.url);
+ editing.batch=files.map(file=>{const url=URL.createObjectURL(file);urls.push(url);return {file,url,band:''};});
+ editing.dirty=true;updateBatchUI(demo||!aiEnabled?'각 사진의 대역을 선택해 주세요.':'AI 판독을 쓰거나 대역을 직접 선택하세요.');
+}
+function asBase64(blob){
+ return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('사진을 읽지 못했어요.'));reader.readAsDataURL(blob);});
+}
+async function scanBatch(){
+ const tag=editing,batch=tag?.batch;if(!batch?.length||!aiEnabled||demo)return;
+ if(!state.key){say('AI 설정에서 API 키를 입력하거나 대역을 직접 선택해 주세요.');return;}
+ const provider=state.provider;
+ if(!confirm('선택한 WiFi Analyzer 스크린샷 '+batch.length+'장을 '+(provider==='openai'?'OpenAI':'Anthropic')+'에 보내 대역과 측정값을 판독할까요?'))return;
+ await work(async()=>{
+  const box=body.querySelector('#batch-status');box.textContent='선택 탭과 측정값을 읽고 있어요…';
+  try{
+   const blobs=[];for(const entry of batch)blobs.push(await processImage(entry.file,2*1024*1024));
+   const reply=await store.scanBatch({images:await Promise.all(blobs.map(asBase64)),provider,apiKey:state.key,model:state.model[provider]});
+   if(editing!==tag||tag.batch!==batch)return;
+   const scans=Array.isArray(reply?.scans)?reply.scans:[];
+   const assigned=bandAssignments(scans,batch.length);
+   for(let i=0;i<batch.length;i++){batch[i].band=assigned[i];batch[i].scan=scans.find(x=>x.index===i+1);batch[i].blob=blobs[i];}
+   updateBatchUI(assigned.every(Boolean)?'대역을 판독했어요. 아래 버튼으로 배치한 뒤 저장하세요.':'중복되거나 불명확한 대역은 비워뒀어요. 해당 사진의 대역을 직접 골라 주세요.');
+  }catch(err){if(editing===tag&&tag.batch===batch)box.textContent=message(err);throw err;}
+ },'사진 대역을 판독하고 있어요…');
+}
+function setPrimary(k,v){
+ const f=body.querySelector('#record-form');if(!f||!v)return;
+ f.elements['ssid'+k].value=v.ssid;
+ f.elements['ch'+k].value=v.channel??'';
+ f.elements['db'+k].value=v.dbm??'';
+}
+function updateReadingsUI(k,items){
+ const block=body.querySelector('[data-readings="'+k+'"]');
+ if(!block)return;
+ block.innerHTML=readingsMarkup(k,items);
+ if(items.length)block.closest('details').open=true;
+}
+function applyBatch(){
+ const tag=editing,batch=tag?.batch;if(!batch?.length)return;
+ if(batch.some(x=>!Object.hasOwn(bandLabels,x.band))){say('각 사진의 대역을 먼저 선택해 주세요.');return;}
+ if(new Set(batch.map(x=>x.band)).size!==batch.length){say('같은 대역에 사진 두 장을 배치할 수 없어요.');return;}
+ const replacing=batch.some(x=>tag.row?.bands?.[x.band]?.path||tag.picked.has(x.band));
+ if(replacing&&!confirm('같은 대역의 기존 사진을 바꿀까요? 기록 저장 전에는 원본이 유지됩니다.'))return;
+ const f=body.querySelector('#record-form');
+ for(const x of batch){
+  const k=x.band,blob=x.blob??x.file;tag.batchFiles.set(k,blob);
+  f.elements['file'+k].value='';assignPreview(k,blob);
+  const readings=x.scan?.band===k&&x.scan?.state!=='unclear'?(x.scan?.readings??[]):[];
+  tag.readings.set(k,readings);updateReadingsUI(k,readings);
+  if(!f.elements['ssid'+k].value&&!f.elements['ch'+k].value&&!f.elements['db'+k].value)setPrimary(k,automaticReading(readings,expectedFor(tag.r,k)));
+ }
+ tag.batch=[];tag.dirty=true;updateBatchUI('사진을 대역별로 배치했어요. 확인 후 기록 저장을 누르세요.');
+}
+function useReading(k,i){
+ const rows=editing?.readings.get(k)??editing?.row?.bands?.[k]?.readings??[];
+ if(rows[i]){setPrimary(k,rows[i]);editing.dirty=true;say('대표 측정값에 넣었어요. 저장하면 반영돼요.');}
+}
 function recordForm(sid,rid){
  const s=idx(state.sessions,sid),r=idx(state.rooms,rid);if(!s||!r)return;
  const {row,prev,notices}=found(s,r);const old=prev?idx(state.sessions,prev.sessionId):null;const roomOrder=selected();const nextRoom=roomOrder[roomOrder.findIndex(x=>x.id===r.id)+1]??null;
  resetUrls();show(frame(r.name+' · '+s.title,'<p class="muted">'+e(s.date)+' '+e(s.start)+'–'+e(s.end)+(old?' · 직전 기록: '+e(old.date)+' '+e(old.title):' · 비교할 직전 기록 없음')+'</p>'+
- '<form id="record-form" class="stack"><div class="band-jumps" aria-label="대역 바로가기">'+map(bands,([k,l])=>'<button type="button" data-action="band-jump" data-key="'+k+'">'+l+(row?.bands?.[k]?.path?' ✓':'')+'</button>')+'</div><div class="three record-bands">'+map(bands,([k,label])=>{
+ '<form id="record-form" class="stack">'+batchPanel()+'<div class="band-jumps" aria-label="대역 바로가기">'+map(bands,([k,l])=>'<button type="button" data-action="band-jump" data-key="'+k+'">'+l+(row?.bands?.[k]?.path?' ✓':'')+'</button>')+'</div><div class="three record-bands">'+map(bands,([k,label])=>{
  const b=row?.bands?.[k]??{},ssids=r.ssidsByBand?.[k]?.length?r.ssidsByBand[k]:(r.ssids??[]);
  return '<section class="band" id="band-'+k+'"><div class="section-title"><h3>'+label+'</h3><span class="badge '+(b.path?'ok':'')+'">'+(b.path?'사진 등록됨':'사진 없음')+'</span></div><div class="shot" data-shot="'+k+'">'+(b.path?'사진 불러오는 중…':'WiFi Analyzer 화면')+'</div><label class="upload-control"><span>'+(b.path?'사진 바꾸기':'사진 선택')+'</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label="'+label+' 스크린샷 선택" name="file'+k+'" data-file="'+k+'"></label>'+
  (b.path?'<label class="checkbox"><input type="checkbox" name="remove'+k+'"> 기존 사진 제거</label>':'')+
  '<label>관측 상태<select name="vis'+k+'">'+option('unknown','아직 확인 안 함',b.visibility)+option('visible','관측됨',b.visibility)+option('absent','지정 SSID 미검출',b.visibility)+option('not_applicable','해당 대역 미사용',b.visibility)+'</select></label>'+
- '<details class="measure" '+(b.ssid||b.dbm!=null||b.channel!=null?'open':'')+'><summary>SSID · 채널 · 신호 입력</summary><div class="measure-fields"><label>관측 SSID<input name="ssid'+k+'" list="ls'+k+'" maxlength="80" value="'+e(b.ssid)+'" placeholder="'+e(ssids[0]||'선택 입력')+'"><datalist id="ls'+k+'">'+map(ssids,x=>option(x,x))+'</datalist></label>'+
- '<div class="fields"><label>채널<input name="ch'+k+'" type="number" min="1" max="233" step="1" value="'+e(b.channel)+'"></label><label>신호 (dBm)<input name="db'+k+'" type="number" min="-130" max="-1" step="1" value="'+e(b.dbm)+'"></label></div><small>기준 SSID: '+e(ssids.join(', ')||'없음')+'</small></div></details></section>';
+ '<details class="measure" '+(b.ssid||b.dbm!=null||b.channel!=null||b.readings?.length?'open':'')+'><summary>SSID · 채널 · 신호 입력</summary><div class="measure-fields"><label>관측 SSID<input name="ssid'+k+'" list="ls'+k+'" maxlength="80" value="'+e(b.ssid)+'" placeholder="'+e(ssids[0]||'선택 입력')+'"><datalist id="ls'+k+'">'+map(ssids,x=>option(x,x))+'</datalist></label>'+
+ '<div class="fields"><label>채널<input name="ch'+k+'" type="number" min="1" max="233" step="1" value="'+e(b.channel)+'"></label><label>신호 (dBm)<input name="db'+k+'" type="number" min="-130" max="-1" step="1" value="'+e(b.dbm)+'"></label></div><small>기준 SSID: '+e(ssids.join(', ')||'없음')+'</small><div data-readings="'+k+'">'+readingsMarkup(k,b.readings)+'</div></div></details></section>';
  })+'</div><label>점검 메모<textarea name="notes" maxlength="2500" placeholder="측정 위치, 체감 문제, 조치">'+e(row?.notes)+'</textarea></label>'+
  '<div aria-live="polite">'+map(notices,m=>'<div class="notice">⚠ '+e(m)+'</div>')+'</div>'+
- (row?.ai?'<section class="card"><strong>최근 AI 분석 · '+e(row.ai.provider)+' / '+e(row.ai.model)+'</strong><small> '+e(row.ai.at?.slice(0,10))+'</small><pre>'+e(row.ai.text)+'</pre></section>':'')+
+ analysisCard(row?.ai)+
  '<small>이미지나 입력값을 변경했다면 먼저 저장하세요. 미검출은 측정 기기와 위치에 따라 달라질 수 있어요.</small><div class="dialog-actions record-actions"><button type="button" data-action="close">닫기</button><button class="primary" value="stay">기록 저장</button>'+(nextRoom?'<button value="next" title="'+e(nextRoom.name)+'">저장 후 다음 실</button>':'')+'<button type="button" data-action="analyze" '+(demo||!aiEnabled||!row?.bands||!Object.values(row.bands).some(x=>x.path)?'disabled':'')+'>저장된 기록 AI 분석</button></div></form>'));
- editing={s,r,row,prev,nextRoom,saving:false,dirty:false};for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
+ editing={s,r,row,prev,nextRoom,saving:false,dirty:false,picked:new Set(),batch:[],batchFiles:new Map(),readings:new Map()};for(const [k] of bands){const path=row?.bands?.[k]?.path;if(path)photo(path,k,editing);}
 }
 async function photo(path,k,tag){try{const blob=await store.get(path);if(!blob)throw Error('사진 없음');if(editing!==tag||tag.picked?.has(k))return;preview(blob,k);}catch{if(editing===tag)body.querySelector('[data-shot="'+k+'"]').textContent='사진을 불러오지 못했어요';}}
 function preview(blob,k){const url=URL.createObjectURL(blob);urls.push(url);const shot=body.querySelector('[data-shot="'+k+'"]');if(shot)shot.innerHTML='<a target="_blank" rel="noopener" href="'+url+'"><img alt="'+e(k)+'GHz 스크린샷 열기" src="'+url+'"></a>';}
-async function processImage(file){if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('PNG, JPG, WebP 스크린샷을 선택해 주세요.');if(file.size>16*1024*1024)throw Error('원본은 16MB 이하로 올려 주세요.');const img=await createImageBitmap(file);try{const p=Math.min(1,1900/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*p));c.height=Math.max(1,Math.round(img.height*p));const ctx=c.getContext('2d',{alpha:false});ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);const out=await new Promise(res=>c.toBlob(res,'image/jpeg',.89));if(!out||out.size>=4*1024*1024)throw Error('사진 최적화에 실패했어요.');return out;}finally{img.close();}}
+async function processImage(file,max=4*1024*1024){if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('PNG, JPG, WebP 스크린샷을 선택해 주세요.');if(file.size>16*1024*1024)throw Error('원본은 16MB 이하로 올려 주세요.');const img=await createImageBitmap(file);try{const p=Math.min(1,1900/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*p));c.height=Math.max(1,Math.round(img.height*p));const ctx=c.getContext('2d',{alpha:false});ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);let out=await new Promise(res=>c.toBlob(res,'image/jpeg',.92));if(out?.size>=max)out=await new Promise(res=>c.toBlob(res,'image/jpeg',.80));if(!out||out.size>=max)throw Error('사진 최적화에 실패했어요.');return out;}finally{img.close();}}
 async function commitRecord(form){
+ if(editing.batch.length)throw Error('선택한 사진은 대역을 확인한 뒤 배치해 주세요.');
  const {s,r,row}=editing, f=new FormData(form), check=cellId(s.id,r.id), now=new Date().toISOString(), uid=user?.uid||'demo',put=[],clean=[],bs={};
- try{for(const [k] of bands){const old=row?.bands?.[k]??{},file=f.get('file'+k);let path=old.path??'',visibility=f.get('vis'+k);
- if(file?.size){const blob=await processImage(file),newPath='checks/'+check+'/'+k+'/'+id()+'.jpg';await store.upload(newPath,blob);put.push(newPath);if(path)clean.push(path);path=newPath;if(visibility==='unknown')visibility='visible';}
- else if(f.has('remove'+k)&&path){clean.push(path);path='';}
+ try{for(const [k] of bands){const old=row?.bands?.[k]??{},batchFile=editing.batchFiles.get(k),file=batchFile??f.get('file'+k),remove=f.has('remove'+k);let path=old.path??'',visibility=f.get('vis'+k);
+ if(file?.size&&!remove){const blob=batchFile?.type==='image/jpeg'&&!(batchFile instanceof File)?batchFile:await processImage(file),newPath='checks/'+check+'/'+k+'/'+id()+'.jpg';await store.upload(newPath,blob);put.push(newPath);if(path)clean.push(path);path=newPath;if(visibility==='unknown'&&(!batchFile||editing.readings.get(k)?.length))visibility='visible';}
+ else if(remove&&path){clean.push(path);path='';}
  const db=f.get('db'+k), ch=f.get('ch'+k);bs[k]={path,visibility,ssid:String(f.get('ssid'+k)||'').trim(),channel:ch?Number(ch):null,dbm:db?Number(db):null};
+ const reads=remove?undefined:editing.readings.has(k)?editing.readings.get(k):file?.size?undefined:old.readings;
+ if(reads?.length)bs[k].readings=reads;
  }
  const notes=String(f.get('notes')||'').trim();
  const keepAi=JSON.stringify(bs)===JSON.stringify(row?.bands)&&notes===(row?.notes??'');
@@ -143,7 +244,9 @@ async function analyze(){
  if(!state.key){say('AI 설정에서 API 키를 입력해 주세요.');return;}
  const {row,s,r}=editing;if(!row)return;
  if(!confirm('이 시험실의 스크린샷(최대 3장), 기준 SSID, 측정값을 '+(state.provider==='openai'?'OpenAI':'Anthropic')+'에 전송할까요? AI 결과는 참고용입니다.'))return;
- await work(async()=>{const answer=await store.analyze({checkId:row.id,provider:state.provider,model:state.model[state.provider],apiKey:state.key});const data={...row,ai:{...answer,at:new Date().toISOString(),provider:state.provider,model:state.model[state.provider]},rev:row.rev+1,updatedAt:new Date().toISOString(),updatedBy:user.uid};await store.save('checks',data,row.rev);state.checks=[...state.checks.filter(x=>x.id!==row.id),data];render();recordForm(s.id,r.id);say('AI 분석을 저장했어요.');},'스크린샷을 분석하고 있어요…');
+ await work(async()=>{const answer=await store.analyze({checkId:row.id,structuredVersion:2,provider:state.provider,model:state.model[state.provider],apiKey:state.key});const {level,summary,text,readings={}}=answer;
+ const bs={...row.bands};for(const [k] of bands)if(Object.hasOwn(readings,k)&&Array.isArray(readings[k]))bs[k]=addReadings(bs[k],readings[k],expectedFor(r,k));
+ const data={...row,bands:bs,ai:{level,summary,text,at:new Date().toISOString(),provider:state.provider,model:state.model[state.provider]},rev:row.rev+1,updatedAt:new Date().toISOString(),updatedBy:user.uid};await store.save('checks',data,row.rev);state.checks=[...state.checks.filter(x=>x.id!==row.id),data];render();recordForm(s.id,r.id);say('AI 분석과 판독값을 저장했어요.');},'스크린샷을 분석하고 있어요…');
 }
 async function work(fn,label){
  if(busy)return;busy=true;const buttons=[...document.querySelectorAll('button:not(:disabled)')];for(const b of buttons)b.disabled=true;if(label)say(label);
@@ -154,14 +257,14 @@ async function reload(){
 }
 function exportCsv(){
  const rows=[['날짜','구분','교시','시작','종료','시험실','상태','대역','SSID','채널','dBm','사진','관측','메모','AI 결과']];
- for(const s of sessionRows())for(const r of selected()){const {row,st}=found(s,r);for(const [k,l] of bands){const b=row?.bands?.[k];rows.push([s.date,kinds[s.kind]??'고사',s.title,s.start,s.end,r.name,statusLabels[st],l,b?.ssid,b?.channel,b?.dbm,b?.path?'등록':'',b?.visibility,row?.notes,row?.ai?.text]);}}
+ for(const s of sessionRows())for(const r of selected()){const {row,st}=found(s,r);for(const [k,l] of bands){const b=row?.bands?.[k];rows.push([s.date,kinds[s.kind]??'고사',s.title,s.start,s.end,r.name,statusLabels[st],l,b?.ssid,b?.channel,b?.dbm,b?.path?'등록':'',b?.visibility,row?.notes,row?.ai?reportView(row.ai).body:'']);}}
  const csv=rows.map(r=>r.map(v=>{let x=String(v??'');if(/^[\s]*[=+\-@]/.test(x)&&!/^-[0-9]+$/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"';}).join(',')).join('\r\n');
  const u=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='wifi-'+state.date+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);
 }
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-action]');if(!b||busy)return;const k=b.dataset.key;
- switch(b.dataset.action){case'tab':state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':clearAIKey();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'bulk':sessionForm(null,true);break;case'cell':recordForm(k,b.dataset.room);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':clearAIKey();render();say('이 탭의 API 키를 지웠어요.');break;}
+ switch(b.dataset.action){case'tab':state.tab=k;render();break;case'login':work(()=>store.login());break;case'logout':clearAIKey();work(()=>store.logout());break;case'room':roomForm(k);break;case'session':sessionForm(k);break;case'bulk':sessionForm(null,true);break;case'scan-batch':scanBatch();break;case'apply-batch':applyBatch();break;case'use-reading':useReading(k,Number(b.dataset.index));break;case'cell':recordForm(k,b.dataset.room);break;case'close':dialog.close();break;case'reload':work(reload);break;case'today':state.date=dateKST();render();break;case'tomorrow':state.date=dateKST(new Date(Date.now()+86400000));render();break;case'band-jump':body.querySelector('#band-'+k)?.scrollIntoView({block:'start',behavior:'smooth'});break;case'export':exportCsv();break;case'analyze':analyze();break;case'list-models':loadModels(b);break;case'clear-key':clearAIKey();render();say('이 탭의 API 키를 지웠어요.');break;}
 });
-document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='day'||x.id==='savedDay'){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)clearAIKey();state.provider=x.value;render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){editing.dirty=true;if(x.dataset.file&&x.files?.[0]){(editing.picked??=new Set()).add(x.dataset.file);preview(x.files[0],x.dataset.file);}}});
+document.addEventListener('change',ev=>{const x=ev.target;if(x.id==='day'||x.id==='savedDay'){if(x.value){state.date=x.value;render();}}if(x.id==='only'){state.only=x.checked;render();}if(x.id==='provider'){if(state.provider!==x.value)clearAIKey();state.provider=x.value;render();}if(x.name==='modelList'&&x.value){x.form.elements.model.value=x.value;}if(x.dataset.clockPart){const c=x.closest('[data-time]'), h=c.querySelector('[data-clock-part=hour]').value, m=c.querySelector('[data-clock-part=minute]').value;if(h&&m){x.form.elements[c.dataset.time].value=h+':'+m;updateTime(x.form,c.dataset.time,h+':'+m);}}if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t){x.value=t;updateTime(x.form,x.name,t);}}if(x.closest('#record-form')&&editing){editing.dirty=true;if(x.name==='batch'){pickBatch(x);return;}if(x.dataset.batchSlot!==undefined){const item=editing.batch[Number(x.dataset.batchSlot)];if(item)item.band=x.value;}if(x.dataset.file&&x.files?.[0]){const k=x.dataset.file;editing.batchFiles.delete(k);editing.readings.set(k,[]);updateReadingsUI(k,[]);assignPreview(k,x.files[0]);}}});
 document.addEventListener('input',ev=>{const x=ev.target;if(x.closest('#record-form')&&editing)editing.dirty=true;if(x.closest('#session-form')&&['start','end'].includes(x.name)){const t=normalizeTime(x.value);if(t)updateTime(x.form,x.name,t);}});
 document.addEventListener('submit',ev=>{const f=ev.target;if(!f.id.endsWith('-form')&&f.id!=='ai-settings')return;ev.preventDefault();const a=new FormData(f), k=f.dataset.key, goNext=ev.submitter?.value==='next';
  work(async()=>{
