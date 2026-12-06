@@ -3,6 +3,7 @@ const {initializeApp}=require('firebase-admin/app');
 const {getFirestore}=require('firebase-admin/firestore');
 const {getStorage}=require('firebase-admin/storage');
 const {makeAnalysis,validId,parseAI}=require('./providers.cjs');
+const {providers,validApiKey,listModels}=require('./models.cjs');
 initializeApp();
 const db=getFirestore();
 
@@ -13,12 +14,24 @@ async function guard(req){
   if(!t?.email_verified||t.firebase?.sign_in_provider!=='google.com'||typeof t.email!=='string')fail('unauthenticated','허용된 Google 계정으로 로그인해 주세요.');
   if((await db.collection('access').doc(t.email).get()).data()?.enabled!==true)fail('permission-denied','등록된 담당자만 분석할 수 있어요.');
 }
-async function limit(uid){
+async function limit(uid,lookup=false){
  const minute=Math.floor(Date.now()/60000), day=Math.floor(minute/1440);
- await db.runTransaction(async tx=>{const ref=db.collection('_privateRate').doc(uid),x=(await tx.get(ref)).data()||{},m=x.minute===minute?x.m+1:1,d=x.day===day?x.d+1:1;
- if(m>3||d>50)fail('resource-exhausted','분석 요청이 많아요. 잠시 기다렸다가 다시 시도해 주세요.');
+ await db.runTransaction(async tx=>{const ref=db.collection('_privateRate').doc(lookup?'models_'+uid:uid),x=(await tx.get(ref)).data()||{},m=x.minute===minute?x.m+1:1,d=x.day===day?x.d+1:1;
+ if(m>(lookup?5:3)||d>(lookup?60:50))fail('resource-exhausted','요청이 많아요. 잠시 기다렸다가 다시 시도해 주세요.');
  tx.set(ref,{minute,day,m,d});});
 }
+exports.listWifiModels=onCall({region:'asia-northeast3',timeoutSeconds:25,maxInstances:2,cors:['https://progh2.github.io']},async req=>{
+ await guard(req);
+ const {provider,apiKey}=req.data??{};
+ if(!providers.has(provider)||!validApiKey(apiKey))fail('invalid-argument','제공사와 API 키를 확인해 주세요.');
+ await limit(req.auth.uid,true);
+ try{return {models:await listModels({provider,apiKey})};}
+ catch(err){
+  if(err.code==='UPSTREAM_AUTH')fail('failed-precondition','API 키 또는 모델 목록 조회 권한을 확인해 주세요.');
+  if(err.code==='UPSTREAM_LIMIT')fail('resource-exhausted','AI 서비스의 한도 또는 결제 상태를 확인해 주세요.');
+  fail('unavailable','모델 목록을 가져오지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+ }
+});
 function summarize(row){
  return Object.fromEntries(Object.entries(bandNames).map(([k,label])=>{const b=row.bands?.[k];return [label,b?{ssid:b.ssid||null,channel:b.channel??null,dbm:b.dbm??null,visibility:b.visibility,hasImage:!!b.path}:null];}));
 }

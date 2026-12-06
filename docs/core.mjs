@@ -32,6 +32,17 @@ export function status(row,notices=[]) {
  const n=Object.values(row.bands??{}).filter(x=>x.path||x.visibility==='absent'||x.visibility==='not_applicable').length;
  return n===3?'ok':n||row.notes?'partial':'empty';
 }
+export const timeHours=Array.from({length:24},(_,i)=>String(i).padStart(2,'0'));
+export const timeMinutes=Array.from({length:12},(_,i)=>String(i*5).padStart(2,'0'));
+export function normalizeTime(value){
+ const parts=String(value??'').trim().match(/^(\d{1,2}):([0-5]\d)$/)??String(value??'').trim().match(/^(\d{2})([0-5]\d)$/);
+ return parts&&Number(parts[1])<24?parts[1].padStart(2,'0')+':'+parts[2]:'';
+}
+export function defaultEndTime(start){
+ const t=normalizeTime(start);if(!t)return '';
+ const [h,m]=t.split(':').map(Number), minutes=h*60+m+50;
+ return minutes<1440?timeHours[Math.floor(minutes/60)]+':'+String(minutes%60).padStart(2,'0'):'';
+}
 export function sessionProblem(date,start,end){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return '날짜를 확인해 주세요.';
  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||start>=end)return '종료 시간은 시작 시간보다 늦어야 합니다.';
@@ -39,8 +50,9 @@ export function sessionProblem(date,start,end){
 }
 export function periods(text){
  const out=[];for(const line of text.split(/\n/).map(s=>s.trim()).filter(Boolean)){
- const [title,start,end,...rest]=line.split(',').map(s=>s.trim());
- if(!title||title.length>70||rest.length||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start??'')||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(end??'')||start>=end)throw Error('시간표 형식: 1교시,09:00,09:50');
+ const [title,rawStart,rawEnd,...rest]=line.split(',').map(s=>s.trim());
+ const start=normalizeTime(rawStart),end=rawEnd?normalizeTime(rawEnd):defaultEndTime(start);
+ if(!title||title.length>70||rest.length||!start||!end||start>=end)throw Error('시간표 형식: 1교시,09:00 또는 1교시,09:00,09:50');
  out.push({title,start,end}); }
  if(!out.length||out.length>15)throw Error('교시를 1~15줄 입력해 주세요.');
  return out;

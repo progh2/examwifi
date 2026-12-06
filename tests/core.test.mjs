@@ -11,3 +11,14 @@ test('only a previous real record in same room is selected',()=>{
  const r=[{roomId:'r',sessionId:'a',bands:{'5':{path:'1'}}},{roomId:'other',sessionId:'b',bands:{'5':{path:'2'}}},{roomId:'r',sessionId:'b',bands:{'5':{path:''}}}];assert.equal(previous(r,s,s[2],'r').sessionId,'a');
 });
 test('period validation and markup escaping',()=>{assert.equal(periods('1교시,09:00,09:50\n2교시,10:00,10:50').length,2);assert.throws(()=>periods('1교시,11:00,10:00'));assert.ok(sessionProblem('2026-02-31','09:00','10:00'));assert.equal(esc('<img onerror="x">'),'&lt;img onerror=&quot;x&quot;&gt;');});
+
+test('five-minute options preserve exact manual times and add a 50-minute period',async()=>{
+ const {normalizeTime,defaultEndTime,timeMinutes,periods}=await import('../docs/core.mjs');
+ assert.deepEqual(timeMinutes,['00','05','10','15','20','25','30','35','40','45','50','55']);
+ assert.equal(normalizeTime('0913'),'09:13');
+ assert.equal(normalizeTime('9:13'),'09:13');
+ assert.equal(normalizeTime('09:60'),'');
+ assert.equal(defaultEndTime('09:13'),'10:03');
+ assert.equal(defaultEndTime('23:30'),'');
+ assert.deepEqual(periods('1교시,0913\n2교시,10:20,11:07'),[{title:'1교시',start:'09:13',end:'10:03'},{title:'2교시',start:'10:20',end:'11:07'}]);
+});

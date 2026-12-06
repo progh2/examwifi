@@ -31,3 +31,8 @@
  .grid{grid-template-columns:repeat(3,minmax(0,1fr))}
  .toolbar .compact-actions{flex-wrap:nowrap}
 }
+
+.time-control{min-width:0;margin:0;padding:0;border:0}.time-control legend{font-weight:700;margin-bottom:5px}
+.time-picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.time-picks label,.time-manual{min-width:0;font-size:.84rem}.time-picks select,.time-manual input{width:100%;min-width:0}
+.time-manual{margin-top:6px}.time-help{margin:0}.settings [name=modelList]{max-width:100%}
