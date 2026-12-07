@@ -479,6 +479,12 @@ async function finishBatch(useAI){
    let cleaned=true;
    try{await clearBatch(tag);}catch{cleaned=false;}
    if(!finish())return;
+   if(useAI&&cleaned&&assigned.length===bands.length){
+    dialog.close();
+    render();
+    say('사진 3장의 배치와 저장을 마쳤어요. 다음 실을 선택해 주세요.');
+    return;
+   }
    render();recordForm(tag.s.id,tag.r.id);
    saveStatus(cleaned?'사진 배치와 기록 저장을 마쳤어요.':'기록은 저장됐어요. 남은 임시 사진은 보관 삭제로 지울 수 있어요.','success',true);
    say('사진 배치와 기록 저장을 마쳤어요.');
