@@ -76,6 +76,15 @@ service cloud.firestore {
     allow get: if google() && request.auth.token.email == email;
     allow list, write: if false;
   }
+  match /examSettings/roomRoute {
+    allow get: if staff();
+    allow create, update: if staff()
+      && request.resource.data.keys().hasOnly(['order'])
+      && request.resource.data.order is string
+      && request.resource.data.order.size()<=10099
+      && request.resource.data.order.split('\\n').size()<=100
+      && request.resource.data.order.matches('([^\\n\\r,]{1,100}(\\n[^\\n\\r,]{1,100})*)?');
+  }
   match /rooms/{key} { allow read: if staff(); allow create, update: if staff() && roomOK(); }
   match /sessions/{key} {
     allow read: if staff();

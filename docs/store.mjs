@@ -55,6 +55,19 @@ export async function cloudStore(config,region) {
  onUser:callback=>h.onAuthStateChanged(auth,async user=>{try{callback(user,await access(user));}catch(err){callback(user,false,err);}}),
  login:()=>h.signInWithPopup(auth,popup),logout:()=>h.signOut(auth),
  list:getList,
+ watchRoute:(onValue,onError)=>f.onSnapshot(f.doc(db,'examSettings','roomRoute'),{includeMetadataChanges:true},snap=>{
+   if(!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites)onValue(snap.exists()?snap.data().order:null);
+ },onError),
+ initializeRoute:order=>f.runTransaction(db,async tx=>{
+   const ref=f.doc(db,'examSettings','roomRoute'), last=await tx.get(ref);
+   if(last.exists())return last.data().order;
+   tx.set(ref,{order});return order;
+ }),
+ saveRoute:(order,expected)=>f.runTransaction(db,async tx=>{
+   const ref=f.doc(db,'examSettings','roomRoute'), last=await tx.get(ref);
+   if((last.exists()?last.data().order:null)!==expected)throw Object.assign(Error('다른 기기에서 순서를 바꿨어요. 설정을 다시 열어 확인해 주세요.'),{code:'route-conflict'});
+   tx.set(ref,{order});
+ }),
  applyPlan:ops=>f.runTransaction(db,async tx=>{
    const refs=ops.map(({collection,row})=>f.doc(db,collection,row.id));
    const have=await Promise.all(refs.map(ref=>tx.get(ref)));
